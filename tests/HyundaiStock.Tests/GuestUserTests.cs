@@ -176,7 +176,7 @@ public sealed class GuestUserTests : IDisposable
     }
 
     [Fact]
-    public async Task Built_in_guest_is_created_once_sees_every_warehouse_and_counts_nothing()
+    public async Task Built_in_guest_is_created_once_sees_sample_data_only_and_counts_nothing()
     {
         var other = new Warehouse { Name = "مخزن 2", Number = 2, BranchId = _branch.Id, Type = WarehouseType.Type1 };
         _db.Warehouses.Add(other); await _db.SaveChangesAsync();
@@ -185,9 +185,20 @@ public sealed class GuestUserTests : IDisposable
         Assert.Equal(1, await _db.AppUsers.CountAsync(x => x.PhoneNumber == Guests.Phone));
         var me = (await _mobile.ProfileAsync(g.Id))!;
         Assert.True(me.IsGuest);
-        Assert.Equal(new[] { _wh.Id, other.Id }.OrderBy(x => x), me.Warehouses.Select(x => x.Id).OrderBy(x => x));
-        Assert.Single((await _mobile.PartsAsync(g.Id, new PageQuery(1, 10, null), null, null)).Data!.Items);
-        Assert.Single((await _mobile.MyVinsAsync(g.Id, new PageQuery(1, 10, null))).Items);
+        // Never a real warehouse, part or VIN: only the made-up GuestDemo rows.
+        Assert.Equal(new[] { GuestDemo.Warehouse.Id }, me.Warehouses.Select(x => x.Id));
+        var parts = (await _mobile.PartsAsync(g.Id, new PageQuery(1, 50, null), null, null)).Data!;
+        Assert.Equal(GuestDemo.Parts.Count, parts.TotalCount);
+        Assert.DoesNotContain(parts.Items, x => x.Id == _part.Id || x.PartNumber == _part.PartNumber);
+        Assert.Equal(2, (await _mobile.PartsAsync(g.Id, new PageQuery(1, 50, "فلتر"), null, null)).Data!.TotalCount);
+        Assert.Equal(3, (await _mobile.PartsAsync(g.Id, new PageQuery(1, 50, null), null, counted: false)).Data!.TotalCount);
+        Assert.Single((await _mobile.PartsAsync(g.Id, new PageQuery(1, 50, null), null, null, code: "00000 demo3")).Data!.Items);
+        Assert.Equal(404, (await _mobile.PartAsync(g.Id, _part.Id)).Status);
+        Assert.Equal("00000-DEMO1", (await _mobile.PartAsync(g.Id, -1)).Data!.PartNumber);
+        var vins = await _mobile.MyVinsAsync(g.Id, new PageQuery(1, 10, null));
+        Assert.Equal(GuestDemo.Vins.Count, vins.TotalCount);
+        Assert.All(vins.Items, v => Assert.StartsWith("DEMO", v.Vin));
+        Assert.Equal(403, (await _mobile.LookupVinAsync(g.Id, "KMHD341CBMU100001")).Status);
         Assert.Equal(403, (await _mobile.CountAsync(g.Id, new CountInput { PartId = _part.Id, Quantity = 1, Latitude = 33.3, Longitude = 44.3 })).Status);
         Assert.Equal(400, (await _mobile.DeleteAccountAsync(g.Id, "")).Status);
         Assert.Null(await _mobile.LoginAsync(Guests.Phone, ""));
@@ -210,7 +221,8 @@ public sealed class GuestUserTests : IDisposable
         Assert.True(data.GetProperty("user").GetProperty("isGuest").GetBoolean());
         mobile.DefaultRequestHeaders.Authorization = new("Bearer", data.GetProperty("accessToken").GetString());
         var parts = await mobile.GetFromJsonAsync<JsonElement>("/api/v1/parts");
-        Assert.True(parts.GetProperty("data").GetProperty("totalCount").GetInt32() > 0);
+        Assert.Equal(GuestDemo.Parts.Count, parts.GetProperty("data").GetProperty("totalCount").GetInt32());
+        Assert.All(parts.GetProperty("data").GetProperty("items").EnumerateArray(), x => Assert.True(x.GetProperty("id").GetInt32() < 0));
         await using var scope = factory.Services.CreateAsyncScope();
         var partId = await scope.ServiceProvider.GetRequiredService<AppDbContext>().InventoryParts.Select(x => x.Id).FirstAsync();
         var count = await mobile.PostAsJsonAsync("/api/v1/counts", new { partId, quantity = 1, latitude = 33.3, longitude = 44.4 });

@@ -52,17 +52,17 @@ public sealed class MobileService(AppDbContext db, SessionLookup sessions, IPass
     public Task<bool> IsActiveAsync(int userId) =>
         db.AppUsers.AsNoTracking().AnyAsync(x => x.Id == userId && x.IsActive);
 
-    /// <summary>Assigned warehouses. A guest with none assigned (the built-in app guest) sees every warehouse.</summary>
-    private async Task<List<int>> MyWarehouses(int userId)
-    {
-        var mine = await db.AppUserWarehouses.Where(x => x.AppUserId == userId).Select(x => x.WarehouseId).ToListAsync();
-        if (mine.Count == 0 && await IsGuestAsync(userId)) mine = await db.Warehouses.Select(x => x.Id).ToListAsync();
-        return mine;
-    }
+    /// <summary>Assigned warehouses. The built-in app guest has none and sees <see cref="GuestDemo"/> data instead.</summary>
+    private Task<List<int>> MyWarehouses(int userId) =>
+        db.AppUserWarehouses.Where(x => x.AppUserId == userId).Select(x => x.WarehouseId).ToListAsync();
+
+    /// <summary>The shared «الدخول كضيف» account. Guests made on the dashboard (IsGuest with a phone and warehouses) see real data read-only.</summary>
+    public Task<bool> IsAppGuestAsync(int userId) =>
+        db.AppUsers.AsNoTracking().AnyAsync(x => x.Id == userId && x.IsGuest && x.PhoneNumber == Guests.Phone);
 
     /// <summary>
     /// «الدخول كضيف» from the login screen: one shared built-in guest account, created on first use.
-    /// It has no password and no real phone, so it can only come in through this call. It sees every warehouse and counts nothing.
+    /// It has no password and no real phone, so it can only come in through this call. It sees sample data only (<see cref="GuestDemo"/>) and counts nothing.
     /// Disabling it (IsActive = false) turns guest entry off.
     /// </summary>
     public async Task<AppUser?> GuestLoginAsync()
@@ -124,8 +124,9 @@ public sealed class MobileService(AppDbContext db, SessionLookup sessions, IPass
         var u = await db.AppUsers.AsNoTracking().FirstOrDefaultAsync(x => x.Id == userId);
         if (u == null) return null;
         var ids = await MyWarehouses(userId);
-        var whs = await db.Warehouses.Where(x => ids.Contains(x.Id)).OrderBy(x => x.Id)
-            .Select(x => new MobileWarehouse(x.Id, x.Name, x.Type == WarehouseType.Type1 ? "نوع 1" : "نوع 2", x.BranchId, x.Branch!.Name)).ToListAsync();
+        var whs = u.IsGuest && u.PhoneNumber == Guests.Phone ? GuestDemo.Warehouses.ToList()
+            : await db.Warehouses.Where(x => ids.Contains(x.Id)).OrderBy(x => x.Id)
+                .Select(x => new MobileWarehouse(x.Id, x.Name, x.Type == WarehouseType.Type1 ? "نوع 1" : "نوع 2", x.BranchId, x.Branch!.Name)).ToListAsync();
         return new MobileProfile(u.Id, u.Name, u.PhoneNumber, whs, u.CanPickDuplicateRow, Labels.CountTypeCode(u.CountType), CountTypes.Parts(u.CountType), CountTypes.Vehicles(u.CountType), u.IsGuest);
     }
 
@@ -137,6 +138,8 @@ public sealed class MobileService(AppDbContext db, SessionLookup sessions, IPass
 
     public async Task<MobileResult<PagedResult<MobilePart>>> PartsAsync(int userId, PageQuery p, int? warehouseId, bool? counted, bool mine = false, string? code = null)
     {
+        if (await IsAppGuestAsync(userId))
+            return new(mine ? new PagedResult<MobilePart> { Page = p.SafePage, PageSize = p.SafeSize } : GuestDemo.PartsPage(p, warehouseId, counted, code), null);
         var s = await sessions.CurrentAsync();
         if (s == null) return new(null, "لا توجد جلسة جرد قيد التنفيذ", 409);
         var whs = await MyWarehouses(userId);
@@ -191,6 +194,8 @@ public sealed class MobileService(AppDbContext db, SessionLookup sessions, IPass
 
     public async Task<MobileResult<MobilePart>> PartAsync(int userId, int id)
     {
+        if (await IsAppGuestAsync(userId))
+            return GuestDemo.Parts.FirstOrDefault(x => x.Id == id) is { } demo ? new(demo, null) : new(null, "القطعة غير موجودة", 404);
         var whs = await MyWarehouses(userId); var brs = await MyBranches(userId);
         var x = await db.InventoryParts.AsNoTracking().FirstOrDefaultAsync(z => z.Id == id);
         if (x == null || !CanSee(x, whs, brs)) return new(null, "القطعة غير موجودة", 404);
@@ -321,6 +326,7 @@ public sealed class MobileService(AppDbContext db, SessionLookup sessions, IPass
     public async Task<MobileResult<MobileVinLookup>> LookupVinAsync(int userId, string? raw)
     {
         if (!await AllowsVehiclesAsync(userId)) return new(null, CountTypes.VehiclesDenied, 403);
+        if (await IsAppGuestAsync(userId)) return new(null, Guests.Denied, 403);
         var s = await sessions.CurrentAsync();
         if (s == null) return new(null, "لا توجد جلسة جرد قيد التنفيذ", 409);
         var vin = Validators.NormalizeVin(raw);
@@ -332,6 +338,7 @@ public sealed class MobileService(AppDbContext db, SessionLookup sessions, IPass
 
     public async Task<PagedResult<MobileVin>> MyVinsAsync(int userId, PageQuery p)
     {
+        if (await IsAppGuestAsync(userId)) return GuestDemo.VinsPage(p);
         var s = await sessions.CurrentAsync();
         var sid = s?.Id ?? -1;
         var q = db.ScannedVins.AsNoTracking().Where(x => x.UserId == userId && x.SessionId == sid);

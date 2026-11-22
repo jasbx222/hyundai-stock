@@ -1,0 +1,29 @@
+@{
+    ViewData["Title"] = "سياسة الخصوصية";
+    // Same sections as the app's PrivacyScreen (hyundai-stock-app lib/screens/profile.dart). Change both together.
+    var secs = new (string H, string P)[]
+    {
+        ("التطبيق", "«جرد هيونداي» تطبيق ميداني لموظفي هيونداي العراق المصرّح لهم، لجرد قطع الغيار والسيارات في الفروع والمخازن. الحسابات تنشئها الإدارة، ولا يوجد تسجيل عام."),
+        ("البيانات التي نجمعها", "اسمك ورقم هاتفك، وبيانات الجرد التي تسجّلها (أرقام القطع، الكميات، المواقع، أرقام الشاصي)، وموقع الجهاز (GPS) لحظة كل عدّ أو مسح."),
+        ("الكاميرا", "تُستخدم لمسح الباركود وتصوير ملصق القطعة لقراءة رقمها. الصورة تُقرأ على الجهاز نفسه ولا تُرفع أو تُحفظ."),
+        ("الموقع", "يُطلب فقط عند إرسال عدّ أو مسح سيارة، ويُحفظ مع السجل حتى تعرف الإدارة مكان الجرد. لا يتتبّع التطبيق موقعك في الخلفية."),
+        ("الإشعارات", "نحفظ رمز الجهاز لإرسال إشعارات العمل مثل طلبات إعادة الجرد. يمكنك إيقافها من إعدادات الجهاز."),
+        ("مشاركة البيانات", "البيانات تُرسل لنظام جرد هيونداي العراق فقط، ولا تُباع ولا تُشارك مع أي جهة أخرى، ولا يحتوي التطبيق على إعلانات أو تتبّع."),
+        ("الحماية", "الاتصال مشفّر (HTTPS)، وكلمة المرور تُحفظ مشفّرة، ورمز الدخول يُحفظ في التخزين الآمن للجهاز."),
+        ("حذف الحساب", "من التطبيق: «المستخدم» ← «حذف الحساب»، أو من صفحة حذف الحساب على هذا الموقع. يُحذف رقم هاتفك وكلمة المرور ورموز الإشعارات فوراً، وتبقى سجلات الجرد التي سوّيتها ضمن سجلات الشركة لأنها جزء من جرد المخزون."),
+        ("الضيف", "الدخول كضيف يعرض بيانات تجريبية فقط، ولا يجمع أي بيانات شخصية."),
+    };
+}
+<div class="login" style="align-items:start;padding:32px 16px">
+    <div class="card" style="width:100%;max-width:720px;padding:32px;border-radius:20px;box-shadow:var(--sh2)">
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:24px"><img src="~/img/hy_emblem_navy.png" alt="Hyundai" style="width:44px;height:23px;object-fit:contain" /><div><b style="font-size:16px">جرد هيونداي</b><div style="font-size:12px;color:var(--t3)">هيونداي موتورز العراق</div></div></div>
+        <h1 style="font-size:24px;font-weight:700;margin-bottom:8px">سياسة الخصوصية</h1>
+        <div style="font-size:13px;color:var(--t3);margin-bottom:8px">آخر تحديث: 22 تشرين الثاني 2026</div>
+        @foreach (var (h, p) in secs)
+        {
+            <h2 style="font-size:16px;font-weight:600;margin:20px 0 6px">@h</h2>
+            <p style="line-height:1.9;color:var(--t2)">@p</p>
+        }
+        <p style="margin-top:28px"><a class="btn g" href="/delete-account">حذف الحساب</a></p>
+    </div>
+</div>

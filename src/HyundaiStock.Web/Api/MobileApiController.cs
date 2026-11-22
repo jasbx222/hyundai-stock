@@ -42,7 +42,7 @@ public sealed class MobileApiController(MobileService svc, NewPartRequestService
         return Ok(ApiResponse.Ok(new TokenDto(token, "Bearer", exp, await svc.ProfileAsync(u.Id) ?? (object)new { })));
     }
 
-    /// <summary>الدخول كضيف بدون رقم وكلمة مرور. الضيف يشوف قطع وسيارات كل المخازن بالجلسة المفتوحة، وكل جرد أو مسح أو طلب يرجع 403.</summary>
+    /// <summary>الدخول كضيف بدون رقم وكلمة مرور. الضيف يشوف مخزن وقطع وسيارات تجريبية فقط، مو بيانات الشركة، وكل جرد أو مسح أو طلب يرجع 403.</summary>
     [HttpPost("auth/guest")]
     [AllowAnonymous]
     [EnableRateLimiting("login")]
