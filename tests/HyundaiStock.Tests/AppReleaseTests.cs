@@ -72,6 +72,63 @@ public sealed class AppReleaseTests : IDisposable
         Assert.False(fromFour.Required);          // the forced build is already installed
     }
 
+    private sealed class Capture : IStockNotifier
+    {
+        public readonly List<(string Platform, string Version, int Build, string Url, bool Required)> Sent = new();
+        public Task SessionStartedAsync(int sessionId) => Task.CompletedTask;
+        public Task RecountAssignedAsync(int userId, int recountId, string partNumber) => Task.CompletedTask;
+        public Task AppUpdatePublishedAsync(string platform, string versionName, int buildNumber, string address, bool required)
+        {
+            Sent.Add((platform, versionName, buildNumber, address, required));
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task Publishing_with_the_notify_box_sends_one_push_and_a_failed_publish_sends_none()
+    {
+        var push = new Capture();
+        var svc = new AppReleaseService(_db, push);
+        Assert.True((await svc.PublishAsync(Input(required: true) with { Notify = true }, Main)).Ok);
+        var sent = Assert.Single(push.Sent);
+        Assert.Equal(("android", "1.0.3", 4, Apk, true), sent);
+
+        Assert.True((await svc.PublishAsync(Input(version: "1.0.4", build: 5), Main)).Ok); // box not ticked
+        Assert.False((await svc.PublishAsync(Input(version: "1.0.5", build: 3) with { Notify = true }, Main)).Ok); // build is not new
+        var notMain = await svc.PublishAsync(Input(version: "1.0.6", build: 9) with { Notify = true }, new AdminScope(1, "x", AdminRole.SuperAdmin, null));
+        Assert.False(notMain.Ok);
+        Assert.Single(push.Sent);
+    }
+
+    [Fact]
+    public async Task Without_push_credentials_the_notify_box_skips_quietly_and_the_release_is_still_published()
+    {
+        var pw = new PasswordService();
+        var active = new AppUser { Name = "علي", PhoneNumber = "07730000001", PasswordHash = pw.Hash("x"), IsActive = true };
+        var off = new AppUser { Name = "معطل", PhoneNumber = "07730000002", PasswordHash = pw.Hash("x"), IsActive = false };
+        var ios = new AppUser { Name = "آيفون", PhoneNumber = "07730000003", PasswordHash = pw.Hash("x"), IsActive = true };
+        _db.AppUsers.AddRange(active, off, ios);
+        await _db.SaveChangesAsync();
+        _db.DeviceRegistrations.AddRange(
+            new DeviceRegistration { AppUserId = active.Id, Token = new string('a', 30), Platform = "android" },
+            new DeviceRegistration { AppUserId = off.Id, Token = new string('b', 30), Platform = "android" },
+            new DeviceRegistration { AppUserId = ios.Id, Token = new string('c', 30), Platform = "ios" },
+            new DeviceRegistration { AppUserId = active.Id, Token = new string('d', 30), Platform = "android", IsActive = false });
+        await _db.SaveChangesAsync();
+
+        // The real notifier with no FCM credentials: it must skip quietly, never throw, and never fail the publish.
+        var notifier = new StockNotifier(_db, Microsoft.Extensions.Logging.Abstractions.NullLogger<StockNotifier>.Instance,
+            new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(), new NoHttp());
+        var svc = new AppReleaseService(_db, notifier);
+        Assert.True((await svc.PublishAsync(Input() with { Notify = true }, Main)).Ok);
+        Assert.Equal(1, await _db.AppReleases.CountAsync());
+    }
+
+    private sealed class NoHttp : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new();
+    }
+
     [Fact]
     public async Task A_withdrawn_release_is_no_longer_offered_and_can_be_restored()
     {
@@ -296,6 +353,27 @@ public sealed class AppUpdateGateTests : IClassFixture<ApiFactory>
     }
 
     [Fact]
+    public async Task The_public_app_page_offers_one_download_button_without_login()
+    {
+        var http = _factory.CreateClient();
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var pw = scope.ServiceProvider.GetRequiredService<IPasswordService>();
+            var admin = new Admin { Name = "رئيسي", PhoneNumber = "07770000002", PasswordHash = pw.Hash("secret"), Role = AdminRole.MainAdmin, IsActive = true };
+            db.Admins.Add(admin);
+            await db.SaveChangesAsync();
+            await Publish(db, admin.Id, "android", 50, required: false);
+        }
+        var r = await http.GetAsync("/app");
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        var html = await r.Content.ReadAsStringAsync();
+        Assert.Contains("https://example.com/android-50.apk", html);
+        Assert.Contains("تنزيل التطبيق", html);
+        Assert.Contains("2.0.50", html);
+    }
+
+    [Fact]
     public async Task Old_builds_are_told_where_to_download_and_current_builds_are_not_touched()
     {
         var http = _factory.CreateClient();
@@ -317,7 +395,9 @@ public sealed class AppUpdateGateTests : IClassFixture<ApiFactory>
         var body = await legacy.Content.ReadFromJsonAsync<JsonElement>();
         Assert.False(body.GetProperty("success").GetBoolean());
         var message = body.GetProperty("message").GetString()!;
-        Assert.Contains("https://example.com/android-11.apk", message); // the link is in the text the old app shows
+        Assert.Contains("/app", message); // a short address to type: an old app cannot open or copy a link
+        Assert.Contains(legacy.RequestMessage!.RequestUri!.Host, message);
+        Assert.DoesNotContain("example.com/android-11.apk", message);
         Assert.Contains("2.0.11", message);
         Assert.Equal("https://example.com/android-11.apk", body.GetProperty("data").GetProperty("downloadUrl").GetString());
         var login = await http.PostAsJsonAsync("/api/v1/auth/login", new { phoneNumber = "07700000000", password = "x" });

@@ -1,0 +1,33 @@
+@model HyundaiStock.Web.Controllers.AppPageVm
+@{
+    ViewData["Title"] = "تنزيل تطبيق الجرد";
+    var host = Context.Request.Host.Value;
+}
+<div class="login" style="align-items:start;padding:32px 16px">
+    <div class="card" style="width:100%;max-width:520px;padding:32px;border-radius:20px;box-shadow:var(--sh2)">
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:24px"><img src="~/img/hy_emblem_navy.png" alt="Hyundai" style="width:44px;height:23px;object-fit:contain" /><div><b style="font-size:16px">جرد هيونداي</b><div style="font-size:12px;color:var(--t3)">هيونداي موتورز العراق</div></div></div>
+        <h1 style="font-size:24px;font-weight:700;margin-bottom:8px">تنزيل النسخة الجديدة</h1>
+        @if (!Model.Android.Available && !Model.Ios.Available)
+        {
+            <p style="line-height:1.9;color:var(--t2)">ما اكو نسخة منشورة حالياً. جرّب بعد شوي، أو راجع مسؤول النظام.</p>
+        }
+        @if (Model.Android.Available)
+        {
+            <div style="margin:20px 0 8px;font-weight:600">أندرويد · النسخة <span dir="ltr" class="mono">@Model.Android.VersionName</span></div>
+            @if (!string.IsNullOrWhiteSpace(Model.Android.Notes)) { <p style="line-height:1.9;color:var(--t2);margin:0 0 12px;white-space:pre-line">@Model.Android.Notes</p> }
+            <a class="btn p" href="@Model.Android.DownloadUrl" rel="noopener noreferrer" style="width:100%;height:56px;font-size:17px;justify-content:center">@Ui.Icon("upload", 20) تنزيل التطبيق</a>
+            <ol style="line-height:2;color:var(--t2);padding-inline-start:20px;margin:16px 0 0">
+                <li>اضغط «تنزيل التطبيق» وانتظر ينتهي التنزيل.</li>
+                <li>افتح الملف من إشعار التنزيل أو من مجلد التنزيلات.</li>
+                <li>إذا طلب الجهاز السماح بالتثبيت من المتصفح، وافق.</li>
+                <li>اضغط «تثبيت»، وبعدها افتح التطبيق.</li>
+            </ol>
+        }
+        @if (Model.Ios.Available)
+        {
+            <div style="margin:24px 0 8px;font-weight:600">آيفون · النسخة <span dir="ltr" class="mono">@Model.Ios.VersionName</span></div>
+            <a class="btn" href="@Model.Ios.DownloadUrl" rel="noopener noreferrer" style="width:100%;height:48px;justify-content:center">فتح صفحة التطبيق</a>
+        }
+        <p style="margin-top:24px;font-size:12px;color:var(--t3)">العنوان: <span dir="ltr" class="mono">@host/app</span></p>
+    </div>
+</div>

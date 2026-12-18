@@ -21,10 +21,10 @@ public sealed class AppReleasesController(AppReleaseService svc) : DashboardCont
     }
 
     [HttpPost]
-    public async Task<IActionResult> Publish(string? platform, string? versionName, int? buildNumber, string? downloadUrl, string? notes, bool isRequired)
+    public async Task<IActionResult> Publish(string? platform, string? versionName, int? buildNumber, string? downloadUrl, string? notes, bool isRequired, bool notify)
     {
-        var input = new AppReleaseInput(platform, versionName, buildNumber, downloadUrl, notes, isRequired);
-        var r = await svc.PublishAsync(input, Scope);
+        var input = new AppReleaseInput(platform, versionName, buildNumber, downloadUrl, notes, isRequired, notify);
+        var r = await svc.PublishAsync(input, Scope, Request.Host.Value);
         if (!r.Ok) TempData["relForm"] = System.Text.Json.JsonSerializer.Serialize(input); // the form reopens with what was typed
         return Done(r, "تم نشر الإصدار. يظهر زر التحديث للموظفين عند فتح التطبيق");
     }

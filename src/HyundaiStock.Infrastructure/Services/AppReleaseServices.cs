@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace HyundaiStock.Infrastructure.Services;
 
 /// <summary>What the main admin types when publishing a version of the field app.</summary>
-public sealed record AppReleaseInput(string? Platform, string? VersionName, int? BuildNumber, string? DownloadUrl, string? Notes, bool IsRequired);
+public sealed record AppReleaseInput(string? Platform, string? VersionName, int? BuildNumber, string? DownloadUrl, string? Notes, bool IsRequired, bool Notify = false);
 
 public sealed record AppReleaseRow(int Id, string Platform, string VersionName, int BuildNumber, string DownloadUrl, string? Notes, bool IsRequired, bool IsActive, string PublishedBy, DateTime CreatedAt);
 
@@ -19,7 +19,7 @@ public sealed record AppUpdateInfo(bool Available, bool Required, string? Versio
 /// the app asks <see cref="CheckAsync"/> with its own build number and shows an update button when a newer one is active.
 /// The server never stores or serves the file, so a redeploy cannot lose it and the upload size limit does not apply.
 /// </summary>
-public sealed class AppReleaseService(AppDbContext db)
+public sealed class AppReleaseService(AppDbContext db, IStockNotifier? notify = null)
 {
     public static readonly string[] Platforms = { "android", "ios" };
     public const int MaxUrlLength = 500;
@@ -108,7 +108,8 @@ public sealed class AppReleaseService(AppDbContext db)
         return await db.AppReleases.AsNoTracking().GroupBy(x => x.Platform).Select(g => new { g.Key, Max = g.Max(x => x.BuildNumber) }).ToDictionaryAsync(x => x.Key, x => x.Max);
     }
 
-    public async Task<OpResult> PublishAsync(AppReleaseInput i, AdminScope s)
+    /// <param name="pageHost">The host the dashboard was opened on (e.g. stock.hyundai.iq). The notification tells people to type <c>host/app</c>, a page with one download button.</param>
+    public async Task<OpResult> PublishAsync(AppReleaseInput i, AdminScope s, string? pageHost = null)
     {
         if (!s.CanPublishAppRelease) return OpResult.Fail("نشر تحديثات التطبيق للمسؤول الرئيسي فقط");
         var platform = NormalizePlatform(i.Platform);
@@ -133,6 +134,8 @@ public sealed class AppReleaseService(AppDbContext db)
         db.AppReleases.Add(release);
         try { await db.SaveChangesAsync(); }
         catch (DbUpdateException) { return OpResult.Fail("رقم البناء هذا نُشر قبل قليل، حدّث الصفحة وحاول مرة ثانية"); }
+        // After the save, so a failed publish never notifies. The notifier logs its own failures and never throws.
+        if (i.Notify && notify != null) await notify.AppUpdatePublishedAsync(platform, version, build, string.IsNullOrWhiteSpace(pageHost) ? url : pageHost.Trim().TrimEnd('/') + "/app", i.IsRequired);
         return OpResult.Success(release.Id);
     }
 

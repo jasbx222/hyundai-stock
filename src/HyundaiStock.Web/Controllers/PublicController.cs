@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.RateLimiting;
 
 namespace HyundaiStock.Web.Controllers;
 
+public sealed record AppPageVm(AppUpdateInfo Android, AppUpdateInfo Ios);
+
 public sealed class DeleteAccountVm { public string? PhoneNumber { get; set; } public string? Password { get; set; } }
 
 /// <summary>
@@ -13,8 +15,15 @@ public sealed class DeleteAccountVm { public string? PhoneNumber { get; set; } p
 /// </summary>
 [AllowAnonymous]
 [AutoValidateAntiforgeryToken]
-public sealed class PublicController(MobileService mobile) : Controller
+public sealed class PublicController(MobileService mobile, AppReleaseService releases) : Controller
 {
+    /// <summary>
+    /// The page people are told to type (<c>host/app</c>) when their app is too old to show an update button: the newest release of each platform
+    /// with one big download button. Builds from before the update screen cannot open or copy a link, but anyone can type a short address.
+    /// </summary>
+    [HttpGet("/app")]
+    public async Task<IActionResult> App() => View(new AppPageVm(await releases.CheckAsync("android", 0), await releases.CheckAsync("ios", 0)));
+
     [HttpGet("/privacy")]
     public IActionResult Privacy() => View();
 

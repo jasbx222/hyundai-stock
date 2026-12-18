@@ -12,6 +12,8 @@ public interface IStockNotifier
 {
     Task SessionStartedAsync(int sessionId);
     Task RecountAssignedAsync(int userId, int recountId, string partNumber);
+    /// <summary>A new app version was published: tells every employee who has a registered device of that platform where to download it.</summary>
+    Task AppUpdatePublishedAsync(string platform, string versionName, int buildNumber, string address, bool required) => Task.CompletedTask;
 }
 
 /// <summary>
@@ -34,6 +36,16 @@ public sealed class StockNotifier(AppDbContext db, ILogger<StockNotifier> log, I
 
     public Task RecountAssignedAsync(int userId, int recountId, string partNumber) =>
         Guard(() => SendAsync(new[] { userId }, "طلب إعادة عد", "طُلب منك إعادة عد القطعة " + partNumber, "recount", recountId));
+
+    public Task AppUpdatePublishedAsync(string platform, string versionName, int buildNumber, string address, bool required) => Guard(async () =>
+    {
+        var users = await db.DeviceRegistrations.AsNoTracking().Where(x => x.IsActive && x.Platform == platform && x.AppUser!.IsActive && !x.AppUser.IsGuest)
+            .Select(x => x.AppUserId).Distinct().ToListAsync();
+        // Builds from before the update screen show this text and nothing else: a notification link cannot be tapped or copied there, so the body
+        // gives a short address to type in the browser. A new build opens its update dialog from the tap.
+        var body = (required ? "تحديث إجباري. " : "") + $"نزّلنا النسخة {versionName}. افتح المتصفح واكتب: {address}";
+        await SendAsync(users, "تحديث جديد للتطبيق", body, "appupdate", buildNumber);
+    });
 
     private async Task Guard(Func<Task> work)
     {

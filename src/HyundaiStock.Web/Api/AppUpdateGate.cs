@@ -19,7 +19,7 @@ public sealed class AppUpdateGate(RequestDelegate next)
             {
                 ctx.Response.StatusCode = StatusCodes.Status426UpgradeRequired;
                 var version = string.IsNullOrEmpty(block.VersionName) ? "" : $" {block.VersionName}";
-                await ctx.Response.WriteAsJsonAsync(ApiResponse.Fail($"هذه النسخة قديمة. لازم تحدّث التطبيق قبل ما تكمل. نزّل النسخة{version} من هذا الرابط وثبّتها:\n{block.DownloadUrl}", data: block));
+                await ctx.Response.WriteAsJsonAsync(ApiResponse.Fail($"هذه النسخة قديمة. لازم تحدّث التطبيق قبل ما تكمل.\nافتح المتصفح واكتب: {ctx.Request.Host}/app\nواضغط «تنزيل النسخة{version}» وثبّتها.", data: block));
                 return;
             }
         }
