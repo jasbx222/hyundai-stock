@@ -1,30 +1,55 @@
-@model PagedResult<VinRow>
-@{ ViewData["Title"] = "المركبات"; ViewData["Nav"] = "cars"; var branches = (List<NamedItem>)ViewBag.Branches; var users = (List<NamedItem>)ViewBag.Users; var admins = (List<NamedItem>)ViewBag.Admins; }
+@model PagedResult<CarRow>
+@{
+    ViewData["Title"] = "المركبات"; ViewData["Nav"] = "cars";
+    var f = (VinFilter)ViewBag.Filter;
+    var branches = (List<NamedItem>)ViewBag.Branches; var warehouses = (List<NamedItem>)ViewBag.Warehouses; var scanners = (List<NamedItem>)ViewBag.Scanners;
+    var users = (List<NamedItem>)ViewBag.Users; var admins = (List<NamedItem>)ViewBag.Admins;
+    var me = (AdminScope)Context.Items[AdminScopeFilter.Key]!;
+    var filtered = Ui.FilterQuery(Context.Request, "sessionId", "search", "branchId", "warehouseId", "userId", "status");
+}
 <div class="ph">
-    <div><h1>المركبات</h1></div>
+    <div><h1>المركبات</h1><p class="muted">الشاصيات المجرودة (الممسوحة من التطبيق) وغير المجرودة (الواردة بملف الجلسة ولم تُمسح بعد)</p></div>
     <div class="acts">
-        <div class="dd"><button type="button" class="btn" data-dd aria-haspopup="menu" title="تصدير المركبات إلى ملف Excel حسب الفرع أو المسؤول أو المستخدم">@Ui.Icon("export", 16) تصدير</button><div class="menu">
+        @if (Menu.LegacyExport(me)) {
+        <div class="dd"><button type="button" class="btn" data-dd aria-haspopup="menu" title="تصدير المركبات المجرودة إلى ملف Excel حسب الفرع أو المسؤول أو المستخدم">@Ui.Icon("export", 16) تصدير</button><div class="menu">
             <a href="/Exports/Cars?all=true">@Ui.Icon("sheet", 16) الكل</a>
             <a href="#" data-modal="#exp-branch">@Ui.Icon("branch", 16) للفرع</a>
             <a href="#" data-modal="#exp-admin">@Ui.Icon("shield", 16) للمسؤول</a>
             <a href="#" data-modal="#exp-user">@Ui.Icon("user", 16) للمستخدم</a>
         </div></div>
-        <a class="btn p" href="/Exports/Cars?@Ui.FilterQuery(Context.Request, "sessionId", "search").TrimStart('&')" title="تحميل ملف Excel بالمركبات حسب الفلتر الحالي (السنة والبحث)، أو آخر جلسة بدون فلتر">@Ui.Icon("export", 16) تصدير حسب الفلتر</a>
+        }
+        @if (me.CanExportCars) {
+        <a class="btn p" href="/Cars/Export?@filtered.TrimStart('&')" title="تحميل ملف Excel بنفس المركبات المعروضة (الجلسة والبحث والفلاتر الحالية)">@Ui.Icon("export", 16) تصدير حسب الفلتر</a>
+        }
     </div>
 </div>
 <div class="card" style="overflow:hidden">
-    <div class="toolbar"><a class="btn sm p" href="/Cars">المعدودة</a><a class="btn sm" href="/Cars?view=missing@(Ui.FilterQuery(Context.Request, "sessionId"))">فروقات السيارات</a>@await Html.PartialAsync("_Search", "بحث...")@await Html.PartialAsync("_SessionFilter", "كل الجلسات")</div>
-    @if (Model.Items.Count == 0) { @await Html.PartialAsync("_Empty", new EmptyVm(string.IsNullOrEmpty(Context.Request.Query["search"]) ? "لا توجد بيانات" : "لا توجد نتائج", "ستظهر هنا المركبات التي تُمسح من التطبيق.", "car")) }
+    <div class="toolbar"><a class="btn sm p" href="/Cars">المركبات</a><a class="btn sm" href="/Cars?view=missing@(Ui.FilterQuery(Context.Request, "sessionId"))">فروقات السيارات</a>@await Html.PartialAsync("_Search", "بحث برقم الشاصي أو الموظف أو المستودع")@await Html.PartialAsync("_SessionFilter", "آخر جلسة")</div>
+    <form class="filters" method="get">
+        <input type="hidden" name="sessionId" value="@f.SessionId" /><input type="hidden" name="search" value="@Context.Request.Query["search"]" />
+        <div><label class="lbl">الحالة</label><div class="field"><select name="status">
+            <option value="">الكل</option>
+            <option value="scanned" selected="@(f.Status == VinFilter.Scanned)">شاصي مجرود</option>
+            <option value="unscanned" selected="@(f.Status == VinFilter.Unscanned)">شاصي غير مجرود</option>
+        </select></div></div>
+        <div><label class="lbl">الفرع</label><div class="field"><select name="branchId"><option value="">الكل</option>@foreach (var x in branches) { <option value="@x.Id" selected="@(f.BranchId == x.Id)">@x.Name</option> }</select></div></div>
+        <div><label class="lbl">المستودع</label><div class="field"><select name="warehouseId"><option value="">الكل</option>@foreach (var x in warehouses) { <option value="@x.Id" selected="@(f.WarehouseId == x.Id)">@x.Name</option> }</select></div></div>
+        <div><label class="lbl" title="الموظف الذي مسح الشاصي من التطبيق. الشاصيات غير المجرودة ليس لها موظف، فتختفي عند اختياره">الموظف</label><div class="field"><select name="userId"><option value="">الكل</option>@foreach (var x in scanners) { <option value="@x.Id" selected="@(f.UserId == x.Id)">@x.Name</option> }</select></div></div>
+        <div class="go"><button class="btn p" type="submit">تصفية</button></div>
+    </form>
+    @if (Model.Items.Count == 0) { @await Html.PartialAsync("_Empty", new EmptyVm(string.IsNullOrEmpty(Context.Request.Query["search"]) && string.IsNullOrEmpty(f.Status) ? "لا توجد بيانات" : "لا توجد نتائج", "ستظهر هنا الشاصيات الممسوحة من التطبيق والواردة بملف الجلسة.", "car")) }
     else {
     <div class="hscroll"><table>
-        <thead><tr><th>الرقم</th><th>رقم الشاصي</th><th>نوع المركبة</th><th>سنة الصنع</th><th>اسم الجلسة</th><th>المستخدم</th><th>المستودع</th><th>الفرع</th><th>الموقع</th><th>تاريخ الإضافة</th><th>الإجراءات</th></tr></thead>
+        <thead><tr><th>الرقم</th><th>رقم الشاصي</th><th>الحالة</th><th>نوع المركبة</th><th>سنة الصنع</th><th>اسم الجلسة</th><th>الموظف</th><th>المستودع</th><th>الفرع</th><th>الموقع</th><th>تاريخ المسح</th><th>الإجراءات</th></tr></thead>
         <tbody>
         @foreach (var v in Model.Items) {
             var inv = System.Globalization.CultureInfo.InvariantCulture;
-            <tr><td><span class="idx">@Ui.Idx(v.Id)</span></td><td><span class="mono" dir="ltr">@v.Vin</span></td><td>@(v.VehicleType ?? "—")</td><td class="num">@(v.ManufactureYear?.ToString() ?? "—")</td><td>جرد @v.SessionName</td><td>@v.UserName</td><td>@v.WarehouseName</td><td>@v.BranchName</td>
+            <tr><td>@if (v.Scanned) { <span class="idx">@Ui.Idx(v.Id)</span> } else { <span class="muted">—</span> }</td><td><span class="mono" dir="ltr">@v.Vin</span></td>
+                <td>@(v.Scanned ? Ui.Badge("مجرود", "ok") : Ui.Badge("غير مجرود", "wa"))</td>
+                <td>@(v.VehicleType ?? "—")</td><td class="num">@(v.ManufactureYear?.ToString() ?? "—")</td><td>جرد @v.SessionName</td><td>@(v.UserName ?? "—")</td><td>@(v.WarehouseName ?? "—")</td><td>@(v.BranchName ?? "—")</td>
                 <td>@if (v.Latitude.HasValue) { <a class="coord mono" dir="ltr" target="_blank" rel="noopener" href="https://www.google.com/maps?q=@v.Latitude.Value.ToString(inv),@v.Longitude!.Value.ToString(inv)">@v.Latitude.Value.ToString("F4", inv), @v.Longitude.Value.ToString("F4", inv)</a> } else { <span class="muted">—</span> }</td>
-                <td>@Ui.Day(v.CreatedAt)</td>
-                <td><div class="ra"><a class="btn sm g" href="/Cars/Edit/@v.Id" title="تعديل" aria-label="تعديل">@Ui.Icon("edit", 16)</a></div></td></tr>
+                <td>@(v.ScannedAt is DateTime d ? Ui.Day(d) : "—")</td>
+                <td>@if (v.Scanned) { <div class="ra"><a class="btn sm g" href="/Cars/Edit/@v.Id" title="تعديل" aria-label="تعديل">@Ui.Icon("edit", 16)</a></div> }</td></tr>
         }
         </tbody>
     </table></div>

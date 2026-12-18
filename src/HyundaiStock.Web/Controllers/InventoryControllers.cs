@@ -68,17 +68,32 @@ public sealed class PartsController(PartService svc) : DashboardController
 [Roles(AdminRole.MainAdmin, AdminRole.SuperAdmin, AdminRole.Admin, AdminRole.WarehouseManager, AdminRole.Accountant, AdminRole.AccountsManager, AdminRole.VehicleWarehouseManager)]
 public sealed class CarsController(VinService svc, WarehouseService warehouses, BranchService branches, AdminService admins, UserService users) : DashboardController
 {
-    public async Task<IActionResult> Index(string? search, int? sessionId, string? view, int page = 1)
+    /// <summary>Scanned and unscanned chassis of one session, with the status, branch, warehouse and employee filters. The export below takes the same query.</summary>
+    public async Task<IActionResult> Index([FromQuery] VinFilter f, string? search, string? view, int page = 1)
     {
         if (view == "missing")
         {
             ViewBag.View = view;
-            return View("Missing", await svc.MissingAsync(new PageQuery(page, 10, search), Scope, sessionId));
+            return View("Missing", await svc.MissingAsync(new PageQuery(page, 10, search), Scope, f.SessionId));
         }
+        ViewBag.Filter = f;
         ViewBag.Branches = await branches.AllAsync(Scope);
-        ViewBag.Users = await users.AllAsync(Scope);
-        ViewBag.Admins = Scope.IsSuper ? (await admins.ListAsync(new PageQuery(1, 100), Scope)).Items.Select(a => new NamedItem(a.Id, a.Name)).ToList() : new List<NamedItem> { new(Scope.Id, Scope.Name) };
-        return View(await svc.ListAsync(new PageQuery(page, 10, search), Scope, sessionId));
+        ViewBag.Warehouses = await warehouses.AllAsync(Scope);
+        ViewBag.Scanners = await svc.ScannersAsync(Scope, f.SessionId);
+        // The older per-branch / per-admin / per-user exports stay with their original roles only.
+        var legacy = Menu.LegacyExport(Scope);
+        ViewBag.Users = legacy ? await users.AllAsync(Scope) : new List<NamedItem>();
+        ViewBag.Admins = !legacy ? new List<NamedItem>() : Scope.IsSuper ? (await admins.ListAsync(new PageQuery(1, 100), Scope)).Items.Select(a => new NamedItem(a.Id, a.Name)).ToList() : new List<NamedItem> { new(Scope.Id, Scope.Name) };
+        return View(await svc.ListAsync(f, new PageQuery(page, 10, search), Scope));
+    }
+
+    /// <summary>Excel of exactly what the page lists (same session, search and filters). Admins and the accounts roles only; the service checks it again.</summary>
+    [Roles(AdminRole.MainAdmin, AdminRole.SuperAdmin, AdminRole.Admin, AdminRole.Accountant, AdminRole.AccountsManager)]
+    public async Task<IActionResult> Export([FromQuery] VinFilter f, string? search)
+    {
+        var (file, forbidden) = await svc.ExportAsync(f, search, Scope);
+        if (forbidden || file == null) return ForbidPage();
+        return File(file.Content, ExportFile.ContentType, file.FileName);
     }
 
     public async Task<IActionResult> Edit(int id)

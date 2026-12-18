@@ -1,0 +1,58 @@
+@model PagedResult<ShipmentRow>
+@{
+    ViewData["Title"] = "جرد الشحنات"; ViewData["Nav"] = "shipments";
+    var me = (AdminScope)Context.Items[AdminScopeFilter.Key]!;
+    var searching = !string.IsNullOrEmpty(Context.Request.Query["search"]);
+}
+@functions { static string N(int v) => v.ToString("N0", System.Globalization.CultureInfo.InvariantCulture); }
+<div class="ph">
+    <div><h1>جرد الشحنات</h1><p class="muted">الشحنات المستوردة وتقدّم جردها. الجرد من التطبيق بدون موقع بالمخزن، وبدون أسعار.</p></div>
+    <div class="acts">
+        <a class="btn" href="/Shipments/Report">@Ui.Icon("sheet", 16) تقرير الشحنات</a>
+        @if (me.CanImportShipments) { <button class="btn p" data-modal="#import-m">@Ui.Icon("upload", 16) استيراد شحنة</button> }
+    </div>
+</div>
+<div class="card" style="overflow:hidden">
+    <div class="toolbar">@await Html.PartialAsync("_Search", "ابحث برقم الشحنة أو اسم الملف")</div>
+    @if (Model.Items.Count == 0) { @await Html.PartialAsync("_Empty", new EmptyVm(searching ? "لا توجد نتائج" : "لا توجد شحنات", searching ? "جرّب رقم شحنة آخر." : me.CanImportShipments ? "استورد ملف الشحنة (Sea Shipment) لتظهر هنا وتنجرد من التطبيق." : "تظهر هنا الشحنات بعد أن يستوردها مدير الحسابات.", "box")) }
+    else {
+    <div class="hscroll"><table>
+        <thead><tr><th>رقم الشحنة</th><th>السطور المجرودة</th><th title="مجموع الكمية المشحونة بكل سطور الشحنة">كمية الشحنة</th><th>تاريخ الاستيراد</th><th>الإجراءات</th></tr></thead>
+        <tbody>
+        @foreach (var x in Model.Items) {
+            var pc = x.Lines == 0 ? 0 : (int)Math.Round(x.CountedLines * 100.0 / x.Lines);
+            <tr><td><a class="mono" href="/Shipments/Report?invoiceNo=@Uri.EscapeDataString(x.InvoiceNo)"><b>@x.InvoiceNo</b></a>
+                    <div class="muted clip" dir="ltr" style="font-size:12px;max-width:260px;text-align:start" title="@x.FileName">@x.FileName</div></td>
+                <td><div class="mono" dir="ltr">@N(x.CountedLines) / @N(x.Lines) <span class="muted">· @pc%</span></div>
+                    <div role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="@pc" aria-label="نسبة السطور المجرودة" style="height:6px;border-radius:3px;background:var(--bd);min-width:120px;margin-top:6px"><div style="height:6px;border-radius:3px;background:var(--ok);width:@(pc)%"></div></div></td>
+                <td class="num" dir="ltr">@N(x.ShipQty)</td>
+                <td>@Ui.Day(x.ImportedAt)</td>
+                <td><div class="ra">
+                    <a class="btn sm" href="/Shipments/Report?invoiceNo=@Uri.EscapeDataString(x.InvoiceNo)" title="تقرير الشحنة: المجرود وغير المجرود والنقص والزيادة">@Ui.Icon("eye", 16) التقرير</a>
+                    <a class="btn sm g" href="/Shipments/Download/@x.BatchId" title="تحميل ملف الشحنة الأصلي" aria-label="تحميل ملف الشحنة الأصلي">@Ui.Icon("file", 16)</a>
+                </div></td></tr>
+        }
+        </tbody>
+    </table></div>
+    @await Html.PartialAsync("_Pager", PagerVm.Of(Model))
+    }
+</div>
+@if (me.CanImportShipments)
+{
+<div class="ov" id="import-m" role="dialog" aria-modal="true"><div class="modal"><form method="post" action="/Shipments/Import" enctype="multipart/form-data">
+    @Html.AntiForgeryToken()
+    <div class="mh"><div class="mic pr">@Ui.Icon("upload", 20)</div><div><h3>استيراد شحنة</h3><p>ارفع ملف الشحنة كما يصل من هيونداي</p></div></div>
+    <div class="mb">
+        <label class="drop">
+            <input name="file" type="file" accept=".xlsx,.xls" required />
+            @Ui.Icon("upload", 28)
+            <b>اسحب الملف هنا أو اخترْه</b>
+            <span class="hint">ملف Sea Shipment: ورقة Packing List للسطور (Invoice No و Case No و Part-Number و Ship Qty)، وورقة Invoice للأسعار إذا موجودة.</span>
+            <span class="fn mono" dir="ltr"></span>
+        </label>
+        <p class="hint">القطعة اللي تتكرر بنفس الصندوق تنجمع بسطر وحد. الشحنة ما تنستورد مرتين. الأسعار تظهر للمحاسبين ومدير الحسابات والمسؤول الرئيسي فقط، والموظف بالتطبيق يجرد بدون كمية الشحنة وبدون سعر.</p>
+        <div class="hint" style="margin-top:10px"><a href="/Shipments/Template">تحميل القالب</a></div>
+    </div>
+    <div class="mf"><button class="btn p" type="submit">استيراد</button><button type="button" class="btn" data-close>إلغاء</button></div>
+</form></div></div>
+}

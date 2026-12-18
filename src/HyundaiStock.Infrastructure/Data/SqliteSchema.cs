@@ -173,6 +173,67 @@ public static class SqliteSchema
         // One session in progress only. Skipped when an old dev database already holds several, so startup never fails.
         if (await db.Sessions.CountAsync(x => x.Status == HyundaiStock.Domain.SessionStatus.InProgress) <= 1)
             await Sql(db, "CREATE UNIQUE INDEX IF NOT EXISTS IX_Sessions_Status ON Sessions (Status) WHERE Status = 0");
+        if (!await Table(conn, "ShipmentBatches"))
+        {
+            await Sql(db, """
+                CREATE TABLE ShipmentBatches (
+                    Id INTEGER NOT NULL CONSTRAINT PK_ShipmentBatches PRIMARY KEY AUTOINCREMENT,
+                    FileName TEXT NOT NULL,
+                    StoredFileName TEXT NOT NULL,
+                    ImportedByAdminId INTEGER NOT NULL,
+                    CreatedAt TEXT NOT NULL,
+                    CONSTRAINT FK_ShipmentBatches_Admins_ImportedByAdminId FOREIGN KEY (ImportedByAdminId) REFERENCES Admins (Id) ON DELETE RESTRICT
+                )
+                """);
+            await Sql(db, "CREATE INDEX IF NOT EXISTS IX_ShipmentBatches_ImportedByAdminId ON ShipmentBatches (ImportedByAdminId)");
+        }
+        if (!await Table(conn, "ShipmentLines"))
+        {
+            await Sql(db, """
+                CREATE TABLE ShipmentLines (
+                    Id INTEGER NOT NULL CONSTRAINT PK_ShipmentLines PRIMARY KEY AUTOINCREMENT,
+                    BatchId INTEGER NOT NULL,
+                    InvoiceNo TEXT NOT NULL,
+                    CaseNo TEXT NOT NULL,
+                    PartNumber TEXT NOT NULL,
+                    Description TEXT NOT NULL,
+                    ShipQuantity INTEGER NOT NULL,
+                    UnitPrice TEXT NULL,
+                    CountedQuantity INTEGER NULL,
+                    CountedByUserId INTEGER NULL,
+                    CountedAt TEXT NULL,
+                    Latitude REAL NULL,
+                    Longitude REAL NULL,
+                    CreatedAt TEXT NOT NULL,
+                    CONSTRAINT FK_ShipmentLines_ShipmentBatches_BatchId FOREIGN KEY (BatchId) REFERENCES ShipmentBatches (Id) ON DELETE CASCADE,
+                    CONSTRAINT FK_ShipmentLines_AppUsers_CountedByUserId FOREIGN KEY (CountedByUserId) REFERENCES AppUsers (Id) ON DELETE RESTRICT
+                )
+                """);
+            await Sql(db, "CREATE UNIQUE INDEX IF NOT EXISTS IX_ShipmentLines_InvoiceNo_CaseNo_PartNumber ON ShipmentLines (InvoiceNo, CaseNo, PartNumber)");
+            await Sql(db, "CREATE INDEX IF NOT EXISTS IX_ShipmentLines_BatchId_InvoiceNo ON ShipmentLines (BatchId, InvoiceNo)");
+            await Sql(db, "CREATE INDEX IF NOT EXISTS IX_ShipmentLines_PartNumber ON ShipmentLines (PartNumber)");
+            await Sql(db, "CREATE INDEX IF NOT EXISTS IX_ShipmentLines_CountedByUserId ON ShipmentLines (CountedByUserId)");
+        }
+        if (!await Table(conn, "AppReleases"))
+        {
+            await Sql(db, """
+                CREATE TABLE AppReleases (
+                    Id INTEGER NOT NULL CONSTRAINT PK_AppReleases PRIMARY KEY AUTOINCREMENT,
+                    Platform TEXT NOT NULL,
+                    VersionName TEXT NOT NULL,
+                    BuildNumber INTEGER NOT NULL,
+                    DownloadUrl TEXT NOT NULL,
+                    Notes TEXT NULL,
+                    IsRequired INTEGER NOT NULL,
+                    IsActive INTEGER NOT NULL,
+                    PublishedByAdminId INTEGER NOT NULL,
+                    CreatedAt TEXT NOT NULL,
+                    CONSTRAINT FK_AppReleases_Admins_PublishedByAdminId FOREIGN KEY (PublishedByAdminId) REFERENCES Admins (Id) ON DELETE RESTRICT
+                )
+                """);
+            await Sql(db, "CREATE UNIQUE INDEX IF NOT EXISTS IX_AppReleases_Platform_BuildNumber ON AppReleases (Platform, BuildNumber)");
+            await Sql(db, "CREATE INDEX IF NOT EXISTS IX_AppReleases_PublishedByAdminId ON AppReleases (PublishedByAdminId)");
+        }
         if (!await Table(conn, "DeviceRegistrations"))
         {
             await Sql(db, """

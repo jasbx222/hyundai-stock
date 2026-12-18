@@ -6,9 +6,9 @@ using Microsoft.EntityFrameworkCore;
 namespace HyundaiStock.Infrastructure.Services;
 
 public sealed record MobileWarehouse(int Id, string Name, string Type, int BranchId, string BranchName);
-/// <summary>CountType: parts | vehicles | both. CanCountParts / CanScanVins say which home icons the app shows; the API enforces the same rule.
+/// <summary>CountType: parts | vehicles | both | shipments | parts_shipments | vehicles_shipments | all. CanCountParts / CanScanVins / CanCountShipments say which home icons the app shows; the API enforces the same rule.
 /// IsGuest: view only. The app shows the same screens without count, scan or request actions, and the API refuses them with 403.</summary>
-public sealed record MobileProfile(int Id, string Name, string PhoneNumber, List<MobileWarehouse> Warehouses, bool CanPickDuplicateRow = false, string CountType = "both", bool CanCountParts = true, bool CanScanVins = true, bool IsGuest = false);
+public sealed record MobileProfile(int Id, string Name, string PhoneNumber, List<MobileWarehouse> Warehouses, bool CanPickDuplicateRow = false, string CountType = "both", bool CanCountParts = true, bool CanScanVins = true, bool IsGuest = false, bool CanCountShipments = false);
 public sealed record MobileSession(int Id, int Year, string Name, string Status, DateTime StartedAt);
 /// <summary>
 /// RowNo / RowCount: position of this row among the rows that share its part number in the same warehouse (1 when the number does not repeat).
@@ -127,7 +127,7 @@ public sealed class MobileService(AppDbContext db, SessionLookup sessions, IPass
         var whs = u.IsGuest && u.PhoneNumber == Guests.Phone ? GuestDemo.Warehouses.ToList()
             : await db.Warehouses.Where(x => ids.Contains(x.Id)).OrderBy(x => x.Id)
                 .Select(x => new MobileWarehouse(x.Id, x.Name, x.Type == WarehouseType.Type1 ? "نوع 1" : "نوع 2", x.BranchId, x.Branch!.Name)).ToListAsync();
-        return new MobileProfile(u.Id, u.Name, u.PhoneNumber, whs, u.CanPickDuplicateRow, Labels.CountTypeCode(u.CountType), CountTypes.Parts(u.CountType), CountTypes.Vehicles(u.CountType), u.IsGuest);
+        return new MobileProfile(u.Id, u.Name, u.PhoneNumber, whs, u.CanPickDuplicateRow, Labels.CountTypeCode(u.CountType), CountTypes.Parts(u.CountType), CountTypes.Vehicles(u.CountType), u.IsGuest, CountTypes.Shipments(u.CountType));
     }
 
     public async Task<MobileSession?> CurrentSessionAsync()
@@ -504,10 +504,12 @@ public sealed class MobileService(AppDbContext db, SessionLookup sessions, IPass
 /// <summary>Count-type rule shared by the API and the profile.</summary>
 public static class CountTypes
 {
-    public static bool Parts(CountType t) => t is CountType.Parts or CountType.Both;
-    public static bool Vehicles(CountType t) => t is CountType.Vehicles or CountType.Both;
+    public static bool Parts(CountType t) => ((int)t & (int)CountType.Parts) != 0;
+    public static bool Vehicles(CountType t) => ((int)t & (int)CountType.Vehicles) != 0;
+    public static bool Shipments(CountType t) => ((int)t & (int)CountType.Shipments) != 0;
     public const string PartsDenied = "حسابك غير مخوّل بجرد قطع الغيار";
     public const string VehiclesDenied = "حسابك غير مخوّل بجرد السيارات";
+    public const string ShipmentsDenied = "حسابك غير مخوّل بجرد الشحنات";
 }
 
 /// <summary>Guest (view-only) mobile users.</summary>

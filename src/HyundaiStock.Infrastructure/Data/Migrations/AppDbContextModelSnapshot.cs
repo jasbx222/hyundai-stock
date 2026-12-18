@@ -100,6 +100,58 @@ namespace HyundaiStock.Infrastructure.Data.Migrations
                     b.ToTable("AdminWarehouses");
                 });
 
+            modelBuilder.Entity("HyundaiStock.Domain.AppRelease", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("BuildNumber")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("DownloadUrl")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsRequired")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("Platform")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<int>("PublishedByAdminId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("VersionName")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PublishedByAdminId");
+
+                    b.HasIndex("Platform", "BuildNumber")
+                        .IsUnique();
+
+                    b.ToTable("AppReleases");
+                });
+
             modelBuilder.Entity("HyundaiStock.Domain.AppUser", b =>
                 {
                     b.Property<int>("Id")
@@ -751,6 +803,107 @@ namespace HyundaiStock.Infrastructure.Data.Migrations
                     b.ToTable("ScannedVins");
                 });
 
+            modelBuilder.Entity("HyundaiStock.Domain.ShipmentBatch", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(260)
+                        .HasColumnType("nvarchar(260)");
+
+                    b.Property<int>("ImportedByAdminId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("StoredFileName")
+                        .IsRequired()
+                        .HasMaxLength(260)
+                        .HasColumnType("nvarchar(260)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ImportedByAdminId");
+
+                    b.ToTable("ShipmentBatches");
+                });
+
+            modelBuilder.Entity("HyundaiStock.Domain.ShipmentLine", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("BatchId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("CaseNo")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime?>("CountedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CountedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("CountedQuantity")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("nvarchar(400)");
+
+                    b.Property<string>("InvoiceNo")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<double?>("Latitude")
+                        .HasColumnType("float");
+
+                    b.Property<double?>("Longitude")
+                        .HasColumnType("float");
+
+                    b.Property<string>("PartNumber")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<int>("ShipQuantity")
+                        .HasColumnType("int");
+
+                    b.Property<decimal?>("UnitPrice")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CountedByUserId");
+
+                    b.HasIndex("PartNumber");
+
+                    b.HasIndex("BatchId", "InvoiceNo");
+
+                    b.HasIndex("InvoiceNo", "CaseNo", "PartNumber")
+                        .IsUnique();
+
+                    b.ToTable("ShipmentLines");
+                });
+
             modelBuilder.Entity("HyundaiStock.Domain.StocktakingSession", b =>
                 {
                     b.Property<int>("Id")
@@ -1025,6 +1178,17 @@ namespace HyundaiStock.Infrastructure.Data.Migrations
                     b.Navigation("Admin");
 
                     b.Navigation("Warehouse");
+                });
+
+            modelBuilder.Entity("HyundaiStock.Domain.AppRelease", b =>
+                {
+                    b.HasOne("HyundaiStock.Domain.Admin", "PublishedByAdmin")
+                        .WithMany()
+                        .HasForeignKey("PublishedByAdminId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("PublishedByAdmin");
                 });
 
             modelBuilder.Entity("HyundaiStock.Domain.AppUser", b =>
@@ -1322,6 +1486,35 @@ namespace HyundaiStock.Infrastructure.Data.Migrations
                     b.Navigation("Warehouse");
                 });
 
+            modelBuilder.Entity("HyundaiStock.Domain.ShipmentBatch", b =>
+                {
+                    b.HasOne("HyundaiStock.Domain.Admin", "ImportedByAdmin")
+                        .WithMany()
+                        .HasForeignKey("ImportedByAdminId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ImportedByAdmin");
+                });
+
+            modelBuilder.Entity("HyundaiStock.Domain.ShipmentLine", b =>
+                {
+                    b.HasOne("HyundaiStock.Domain.ShipmentBatch", "Batch")
+                        .WithMany("Lines")
+                        .HasForeignKey("BatchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("HyundaiStock.Domain.AppUser", "CountedByUser")
+                        .WithMany()
+                        .HasForeignKey("CountedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Batch");
+
+                    b.Navigation("CountedByUser");
+                });
+
             modelBuilder.Entity("HyundaiStock.Domain.StocktakingSession", b =>
                 {
                     b.HasOne("HyundaiStock.Domain.Admin", "StartedByAdmin")
@@ -1421,6 +1614,11 @@ namespace HyundaiStock.Infrastructure.Data.Migrations
             modelBuilder.Entity("HyundaiStock.Domain.NewPartRequest", b =>
                 {
                     b.Navigation("Audits");
+                });
+
+            modelBuilder.Entity("HyundaiStock.Domain.ShipmentBatch", b =>
+                {
+                    b.Navigation("Lines");
                 });
 
             modelBuilder.Entity("HyundaiStock.Domain.StocktakingSession", b =>

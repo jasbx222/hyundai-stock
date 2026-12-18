@@ -52,6 +52,18 @@ public sealed record AdminScope(int Id, string Name, AdminRole Role, int? Branch
         _ => Array.Empty<int>()
     };
 
+    /// <summary>Shipment files (جرد الشحنات) are not tied to a branch or warehouse. The accounts manager and the main admin import them.</summary>
+    public bool CanImportShipments => Role is AdminRole.MainAdmin or AdminRole.AccountsManager;
+    public bool CanViewShipments => Role is AdminRole.MainAdmin or AdminRole.SuperAdmin or AdminRole.WarehouseManager or AdminRole.Accountant or AdminRole.AccountsManager;
+    /// <summary>Prices are for accounts only: accountant, accounts manager and the main admin. Warehouse staff and the super admin never see them.</summary>
+    public bool CanSeeShipmentPrices => Role is AdminRole.MainAdmin or AdminRole.Accountant or AdminRole.AccountsManager;
+
+    /// <summary>Publishing a new version of the field app (the update button in the app) is for the main admin only.</summary>
+    public bool CanPublishAppRelease => Role == AdminRole.MainAdmin;
+
+    /// <summary>Excel "export by filter" on the cars page: the admins and the accounts roles. Nothing else is opened to the accounts roles.</summary>
+    public bool CanExportCars => Role is AdminRole.MainAdmin or AdminRole.SuperAdmin or AdminRole.Admin or AdminRole.Accountant or AdminRole.AccountsManager;
+
     public bool CanRequestRecount => Role is AdminRole.MainAdmin or AdminRole.SuperAdmin or AdminRole.Admin or AdminRole.WarehouseManager or AdminRole.Accountant or AdminRole.AccountsManager;
     public bool CanReviewNewPart => Role is AdminRole.MainAdmin or AdminRole.SuperAdmin or AdminRole.SparePartsManager;
     /// <summary>Accounts give the final approval on a new-part request after the spare-parts manager.</summary>

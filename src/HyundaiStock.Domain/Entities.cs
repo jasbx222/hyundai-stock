@@ -6,8 +6,15 @@ public enum SessionStatus { InProgress = 0, Completed = 1 }
 public enum RequestStatus { Pending = 0, Approved = 1, Rejected = 2 }
 public enum ApprovalLevel { None = 0, First = 1, Final = 2 }
 public enum RecountStatus { Pending = 0, Completed = 1 }
-/// <summary>What a mobile user may count. Existing users get Both.</summary>
-public enum CountType { Parts = 1, Vehicles = 2, Both = 3 }
+/// <summary>
+/// What a mobile user may count. The values are bit flags: 1 = spare parts, 2 = vehicles (VIN scans), 4 = shipments.
+/// Existing users keep Both (parts and vehicles); shipment counting is an explicit grant.
+/// </summary>
+public enum CountType
+{
+    Parts = 1, Vehicles = 2, Both = 3,
+    Shipments = 4, PartsAndShipments = 5, VehiclesAndShipments = 6, All = 7
+}
 
 /// <summary>Missing-part request. Terminal states are Approved, Cancelled and SessionClosed.</summary>
 public enum NewPartRequestStatus
@@ -192,6 +199,68 @@ public class ExpectedVin : Entity
     public Warehouse? Warehouse { get; set; }
     public int? BranchId { get; set; }
     public Branch? Branch { get; set; }
+}
+
+/// <summary>
+/// One imported shipment file (جرد الشحنات). It lives outside the annual/monthly sessions: a shipment can arrive and be counted at any time,
+/// by any employee whose count type includes shipments, wherever the goods are.
+/// </summary>
+public class ShipmentBatch : Entity
+{
+    public string FileName { get; set; } = "";
+    public string StoredFileName { get; set; } = "";
+    public int ImportedByAdminId { get; set; }
+    public Admin? ImportedByAdmin { get; set; }
+    public ICollection<ShipmentLine> Lines { get; set; } = new List<ShipmentLine>();
+}
+
+/// <summary>
+/// One line to count: a part inside one case (صندوق) of one shipment (the invoice number, e.g. S6KA0580).
+/// Lines that repeat the same invoice, case and part in the file are merged into one line with the summed quantity.
+/// The shipped quantity and the price never reach the mobile app, which counts blind.
+/// </summary>
+public class ShipmentLine : Entity
+{
+    public int BatchId { get; set; }
+    public ShipmentBatch? Batch { get; set; }
+    /// <summary>Shipment number (Invoice No).</summary>
+    public string InvoiceNo { get; set; } = "";
+    public string CaseNo { get; set; } = "";
+    public string PartNumber { get; set; } = "";
+    public string Description { get; set; } = "";
+    public int ShipQuantity { get; set; }
+    /// <summary>From the invoice sheet when the file has prices. Shown to accounts roles only.</summary>
+    public decimal? UnitPrice { get; set; }
+    public int? CountedQuantity { get; set; }
+    public int? CountedByUserId { get; set; }
+    public AppUser? CountedByUser { get; set; }
+    public DateTime? CountedAt { get; set; }
+    public double? Latitude { get; set; }
+    public double? Longitude { get; set; }
+
+    public int? Difference => CountedQuantity.HasValue ? CountedQuantity.Value - ShipQuantity : null;
+}
+
+/// <summary>
+/// A published version of the field app. The app asks which build is newest for its platform and shows an update button that opens
+/// <see cref="DownloadUrl"/> (an https link to the APK, or the store page). The file itself lives outside this server, so a redeploy never loses it.
+/// </summary>
+public class AppRelease : Entity
+{
+    /// <summary>android | ios</summary>
+    public string Platform { get; set; } = "android";
+    /// <summary>Shown to people, e.g. 1.0.3.</summary>
+    public string VersionName { get; set; } = "";
+    /// <summary>The number after the + in the app's pubspec version (1.0.2+3 is build 3). Newer means a bigger number.</summary>
+    public int BuildNumber { get; set; }
+    public string DownloadUrl { get; set; } = "";
+    public string? Notes { get; set; }
+    /// <summary>An app older than this build cannot be used until it updates.</summary>
+    public bool IsRequired { get; set; }
+    /// <summary>Withdrawn releases are kept for the record but the app no longer offers them.</summary>
+    public bool IsActive { get; set; } = true;
+    public int PublishedByAdminId { get; set; }
+    public Admin? PublishedByAdmin { get; set; }
 }
 
 /// <summary>A vehicle scanned in the app (المركبات).</summary>
@@ -426,11 +495,31 @@ public static class Labels
     public static string Vin(RequestStatus s) => s switch { RequestStatus.Pending => "قيد الانتظار", RequestStatus.Approved => "موافق عليه", _ => "مرفوض" };
     public static string Level(ApprovalLevel l) => l switch { ApprovalLevel.None => "القبول الأول", ApprovalLevel.First => "القبول النهائي", _ => "مكتمل" };
     public static string Recount(RecountStatus s) => s == RecountStatus.Pending ? "قيد المعالجة" : "مكتمل";
-    public static string CountTypeLabel(CountType t) => t switch { CountType.Parts => "قطع الغيار فقط", CountType.Vehicles => "السيارات فقط", _ => "قطع الغيار والسيارات" };
+    public static string CountTypeLabel(CountType t) => t switch
+    {
+        CountType.Parts => "قطع الغيار فقط",
+        CountType.Vehicles => "السيارات فقط",
+        CountType.Shipments => "جرد الشحنات فقط",
+        CountType.PartsAndShipments => "قطع الغيار وجرد الشحنات",
+        CountType.VehiclesAndShipments => "السيارات وجرد الشحنات",
+        CountType.All => "قطع الغيار والسيارات وجرد الشحنات",
+        _ => "قطع الغيار والسيارات"
+    };
     /// <summary>Count type shown for a mobile user; a guest counts nothing.</summary>
     public static string UserCountLabel(CountType t, bool guest) => guest ? "ضيف (مشاهدة فقط)" : CountTypeLabel(t);
-    /// <summary>API code for the count type: parts | vehicles | both.</summary>
-    public static string CountTypeCode(CountType t) => t switch { CountType.Parts => "parts", CountType.Vehicles => "vehicles", _ => "both" };
+    /// <summary>API code for the count type: parts | vehicles | both | shipments | parts_shipments | vehicles_shipments | all.</summary>
+    public static string CountTypeCode(CountType t) => t switch
+    {
+        CountType.Parts => "parts",
+        CountType.Vehicles => "vehicles",
+        CountType.Shipments => "shipments",
+        CountType.PartsAndShipments => "parts_shipments",
+        CountType.VehiclesAndShipments => "vehicles_shipments",
+        CountType.All => "all",
+        _ => "both"
+    };
+    /// <summary>Shipment line against its shipped quantity, in the wording of the finance page.</summary>
+    public static string ShipmentState(int? counted, int shipped) => counted is not int c ? "غير معدود" : c > shipped ? "زيادة" : c < shipped ? "نقص" : "مطابق";
     /// <summary>Finance wording for a count against the system quantity.</summary>
     public static string Variance(int? counted, int system) => counted is not int c ? "غير معدود" : c > system ? "زيادة" : c < system ? "نقص" : "مطابق";
 }

@@ -62,9 +62,9 @@ public sealed class ExcelImportService
     private static readonly string[] MfgYearH = { "manufactureyear", "modelyear", "yearofmanufacture", "سنةالصنع", "سنةالتصنيع", "سنهالصنع" };
 
     /// <summary>Header key: lower-case letters/digits only, Arabic tatweel and alef/yaa/taa-marbuta forms unified.</summary>
-    private static string Key(object? o) => Norm(new string((o?.ToString() ?? "").ToLowerInvariant().Where(ch => char.IsLetterOrDigit(ch) && ch != '\u0640').ToArray()));
+    internal static string Key(object? o) => Norm(new string((o?.ToString() ?? "").ToLowerInvariant().Where(ch => char.IsLetterOrDigit(ch) && ch != '\u0640').ToArray()));
 
-    private static string Norm(string v) => v.Replace('أ', 'ا').Replace('إ', 'ا').Replace('آ', 'ا').Replace('ى', 'ي').Replace('ة', 'ه');
+    internal static string Norm(string v) => v.Replace('أ', 'ا').Replace('إ', 'ا').Replace('آ', 'ا').Replace('ى', 'ي').Replace('ة', 'ه');
 
     /// <summary>Branch name key for matching report titles («الفرع فرع النجف») to branch names («فرع النجف» / «النجف»).</summary>
     private static string BranchKey(string v)
@@ -84,7 +84,7 @@ public sealed class ExcelImportService
         _ => o.ToString()!.Trim()
     };
 
-    private static bool TryInt(object? o, out int v)
+    internal static bool TryInt(object? o, out int v)
     {
         v = 0;
         switch (o)
@@ -103,16 +103,16 @@ public sealed class ExcelImportService
         }
     }
 
-    private static int Find(object?[] header, string[] names)
+    internal static int Find(object?[] header, string[] names)
     {
         foreach (var n in names)
             for (int c = 0; c < header.Length; c++) if (Key(header[c]) == Norm(n)) return c;
         return -1;
     }
 
-    private static string Cut(string v, int max) => v.Length > max ? v[..max] : v;
+    internal static string Cut(string v, int max) => v.Length > max ? v[..max] : v;
 
-    private static List<(string name, List<object?[]> rows)>? Load(Stream stream)
+    internal static List<(string name, List<object?[]> rows)>? Load(Stream stream)
     {
         var sheets = new List<(string name, List<object?[]> rows)>();
         try

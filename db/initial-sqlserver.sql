@@ -690,7 +690,6 @@ GO
 COMMIT;
 GO
 
-
 BEGIN TRANSACTION;
 GO
 
@@ -706,3 +705,93 @@ GO
 
 COMMIT;
 GO
+
+BEGIN TRANSACTION;
+GO
+
+CREATE TABLE [ShipmentBatches] (
+    [Id] int NOT NULL IDENTITY,
+    [FileName] nvarchar(260) NOT NULL,
+    [StoredFileName] nvarchar(260) NOT NULL,
+    [ImportedByAdminId] int NOT NULL,
+    [CreatedAt] datetime2 NOT NULL,
+    CONSTRAINT [PK_ShipmentBatches] PRIMARY KEY ([Id]),
+    CONSTRAINT [FK_ShipmentBatches_Admins_ImportedByAdminId] FOREIGN KEY ([ImportedByAdminId]) REFERENCES [Admins] ([Id]) ON DELETE NO ACTION
+);
+GO
+
+CREATE TABLE [ShipmentLines] (
+    [Id] int NOT NULL IDENTITY,
+    [BatchId] int NOT NULL,
+    [InvoiceNo] nvarchar(32) NOT NULL,
+    [CaseNo] nvarchar(64) NOT NULL,
+    [PartNumber] nvarchar(64) NOT NULL,
+    [Description] nvarchar(400) NOT NULL,
+    [ShipQuantity] int NOT NULL,
+    [UnitPrice] decimal(18,4) NULL,
+    [CountedQuantity] int NULL,
+    [CountedByUserId] int NULL,
+    [CountedAt] datetime2 NULL,
+    [Latitude] float NULL,
+    [Longitude] float NULL,
+    [CreatedAt] datetime2 NOT NULL,
+    CONSTRAINT [PK_ShipmentLines] PRIMARY KEY ([Id]),
+    CONSTRAINT [FK_ShipmentLines_AppUsers_CountedByUserId] FOREIGN KEY ([CountedByUserId]) REFERENCES [AppUsers] ([Id]) ON DELETE NO ACTION,
+    CONSTRAINT [FK_ShipmentLines_ShipmentBatches_BatchId] FOREIGN KEY ([BatchId]) REFERENCES [ShipmentBatches] ([Id]) ON DELETE CASCADE
+);
+GO
+
+CREATE INDEX [IX_ShipmentBatches_ImportedByAdminId] ON [ShipmentBatches] ([ImportedByAdminId]);
+GO
+
+CREATE INDEX [IX_ShipmentLines_BatchId_InvoiceNo] ON [ShipmentLines] ([BatchId], [InvoiceNo]);
+GO
+
+CREATE INDEX [IX_ShipmentLines_CountedByUserId] ON [ShipmentLines] ([CountedByUserId]);
+GO
+
+CREATE UNIQUE INDEX [IX_ShipmentLines_InvoiceNo_CaseNo_PartNumber] ON [ShipmentLines] ([InvoiceNo], [CaseNo], [PartNumber]);
+GO
+
+CREATE INDEX [IX_ShipmentLines_PartNumber] ON [ShipmentLines] ([PartNumber]);
+GO
+
+INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+VALUES (N'20261218161012_ShipmentCounting', N'8.0.11');
+GO
+
+COMMIT;
+GO
+
+BEGIN TRANSACTION;
+GO
+
+CREATE TABLE [AppReleases] (
+    [Id] int NOT NULL IDENTITY,
+    [Platform] nvarchar(16) NOT NULL,
+    [VersionName] nvarchar(32) NOT NULL,
+    [BuildNumber] int NOT NULL,
+    [DownloadUrl] nvarchar(500) NOT NULL,
+    [Notes] nvarchar(1000) NULL,
+    [IsRequired] bit NOT NULL,
+    [IsActive] bit NOT NULL,
+    [PublishedByAdminId] int NOT NULL,
+    [CreatedAt] datetime2 NOT NULL,
+    CONSTRAINT [PK_AppReleases] PRIMARY KEY ([Id]),
+    CONSTRAINT [FK_AppReleases_Admins_PublishedByAdminId] FOREIGN KEY ([PublishedByAdminId]) REFERENCES [Admins] ([Id]) ON DELETE NO ACTION
+);
+GO
+
+CREATE UNIQUE INDEX [IX_AppReleases_Platform_BuildNumber] ON [AppReleases] ([Platform], [BuildNumber]);
+GO
+
+CREATE INDEX [IX_AppReleases_PublishedByAdminId] ON [AppReleases] ([PublishedByAdminId]);
+GO
+
+INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+VALUES (N'20261218163622_AppReleases', N'8.0.11');
+GO
+
+COMMIT;
+GO
+

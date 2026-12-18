@@ -1,0 +1,82 @@
+@model PagedResult<AppReleaseRow>
+@{
+    ViewData["Title"] = "تحديثات التطبيق"; ViewData["Nav"] = "appreleases";
+    var current = (Dictionary<string, AppReleaseRow>)ViewBag.Current;
+    var searching = !string.IsNullOrEmpty(Context.Request.Query["search"]);
+    string PlatformName(string p) => p == "ios" ? "آيفون" : "أندرويد";
+    // A failed publish comes back with what was typed, so nothing has to be typed again.
+    var draft = TempData["relForm"] is string json ? System.Text.Json.JsonSerializer.Deserialize<AppReleaseInput>(json) : null;
+    var latest = (Dictionary<string, int>)ViewBag.Latest;
+}
+<div class="ph">
+    <div><h1>تحديثات التطبيق</h1><p class="muted">انشر إصدار جديد من تطبيق الجرد، فيظهر لكل موظف عنده نسخة أقدم زر «تنزيل النسخة الجديدة».</p></div>
+    <div class="acts"><button class="btn p" data-modal="#release-m">@Ui.Icon("upload", 16) نشر إصدار جديد</button></div>
+</div>
+<div class="kpis relkpis" style="margin-bottom:16px">
+    @foreach (var platform in AppReleaseService.Platforms)
+    {
+        var has = current.TryGetValue(platform, out var cur);
+        <div class="card kpi">
+            <div class="l">@Ui.Icon("phone", 18) @PlatformName(platform) · الإصدار المعروض</div>
+            @if (has) {
+                <div class="v mono" dir="ltr">@cur!.VersionName <small>build @cur.BuildNumber</small></div>
+                <div class="s">@Ui.Day(cur.CreatedAt)@(cur.IsRequired ? " · تحديث إجباري" : "")</div>
+            } else {
+                <div class="v" style="color:var(--t3)">—</div>
+                <div class="s">ما نُشر إصدار لهذه المنصة بعد</div>
+            }
+        </div>
+    }
+</div>
+<div class="card" style="overflow:hidden">
+    <div class="toolbar">@await Html.PartialAsync("_Search", "ابحث برقم الإصدار أو الملاحظات")</div>
+    @if (Model.Items.Count == 0) { @await Html.PartialAsync("_Empty", new EmptyVm(searching ? "لا توجد نتائج" : "لا توجد إصدارات منشورة", searching ? "جرّب رقم إصدار آخر." : "ارفع ملف التطبيق (APK) على GitHub أو درايف، وانشر رابطه هنا ليظهر زر التحديث للموظفين.", "phone")) }
+    else {
+    <div class="rels">
+        @foreach (var x in Model.Items) {
+            var host = Uri.TryCreate(x.DownloadUrl, UriKind.Absolute, out var u) ? u.Host : "";
+            <article class="rel @(x.IsActive ? "" : "off")">
+                <div class="rel-ver">
+                    <span class="rel-pf">@Ui.Icon("phone", 14) @PlatformName(x.Platform)</span>
+                    <b class="mono" dir="ltr">@x.VersionName</b>
+                    <small class="mono" dir="ltr">build @x.BuildNumber</small>
+                </div>
+                <div class="rel-body">
+                    <div class="rel-badges">
+                        @(x.IsActive ? Ui.Badge("معروض للموظفين", "ok") : Ui.Badge("مسحوب", "mu"))
+                        @(x.IsRequired ? Ui.Badge("تحديث إجباري", "er") : Ui.Badge("اختياري", "mu"))
+                    </div>
+                    @if (string.IsNullOrWhiteSpace(x.Notes)) { <p class="rel-notes none">بدون ملاحظات</p> } else { <p class="rel-notes">@x.Notes</p> }
+                    <div class="rel-meta"><span>@Ui.Date(x.CreatedAt)</span>@if (!string.IsNullOrEmpty(x.PublishedBy)) { <span>نشره @x.PublishedBy</span> }@if (host != "") { <span dir="ltr">@host</span> }</div>
+                </div>
+                <div class="rel-acts">
+                    <a class="btn sm" href="@x.DownloadUrl" target="_blank" rel="noopener noreferrer" title="يفتح رابط التنزيل بتبويب جديد للتأكد منه">@Ui.Icon("eye", 16) فتح الرابط</a>
+                    @if (x.IsActive) {
+                        <button type="button" class="btn sm" data-confirm data-action="/AppReleases/Withdraw" data-hidden='{"id":"@x.Id"}' data-kind="d" data-icon="alert" data-title="سحب الإصدار @x.VersionName؟" data-text="يوقف عرض هذا الإصدار على الموظفين: ما تطلع لهم نافذة التحديث وما يُحسب إجباري. ما ينحذف من السجل، وتكدر ترجعه بأي وقت." data-ok="سحب الإصدار">@Ui.Icon("x", 16) سحب</button>
+                    } else {
+                        <form method="post" action="/AppReleases/Restore">@Html.AntiForgeryToken()<input type="hidden" name="id" value="@x.Id" /><button class="btn sm" type="submit">@Ui.Icon("refresh", 16) إعادة العرض</button></form>
+                    }
+                </div>
+            </article>
+        }
+    </div>
+    @await Html.PartialAsync("_Pager", PagerVm.Of(Model))
+    }
+</div>
+<div class="ov" id="release-m" role="dialog" aria-modal="true" @(draft != null ? "data-autoopen" : "")><div class="modal"><form method="post" action="/AppReleases/Publish">
+    @Html.AntiForgeryToken()
+    <div class="mh"><div class="mic pr">@Ui.Icon("upload", 20)</div><div><h3>نشر إصدار جديد</h3><p>الموظف يشوف زر التنزيل عند فتح التطبيق</p></div></div>
+    <div class="mb"><div class="fg">
+        <div><label class="lbl" for="r-platform">المنصة<i> *</i></label><div class="field"><select id="r-platform" name="platform" required><option value="android" selected="@(draft?.Platform != "ios")">أندرويد (APK)</option><option value="ios" selected="@(draft?.Platform == "ios")">آيفون (رابط المتجر أو TestFlight)</option></select></div></div>
+        <div class="fg2">
+            <div><label class="lbl" for="r-version">رقم الإصدار<i> *</i></label><div class="field"><input id="r-version" name="versionName" value="@draft?.VersionName" required maxlength="32" dir="ltr" placeholder="1.0.3" pattern="\d{1,3}(\.\d{1,3}){1,3}" title="مثل 1.0.3" /></div></div>
+            <div><label class="lbl" for="r-build">رقم البناء (Build)<i> *</i></label><div class="field"><input id="r-build" name="buildNumber" value="@draft?.BuildNumber" type="number" required min="1" max="1000000" inputmode="numeric" dir="ltr" placeholder="4" /></div></div>
+        </div>
+        <div class="rel-hint" style="margin-top:-8px">من سطر <span dir="ltr" class="mono">version: 1.0.3+4</span> بملف pubspec.yaml: <span dir="ltr" class="mono">1.0.3</span> رقم الإصدار، و<span dir="ltr" class="mono">4</span> رقم البناء. لازم يكون رقم البناء أكبر من آخر رقم منشور (@string.Join("، ", AppReleaseService.Platforms.Select(p => $"{PlatformName(p)}: {(latest.TryGetValue(p, out var l) ? l.ToString() : "—")}"))).</div>
+        <div><label class="lbl" for="r-url">رابط التنزيل<i> *</i></label><div class="field"><input id="r-url" name="downloadUrl" value="@draft?.DownloadUrl" type="url" required maxlength="500" dir="ltr" placeholder="https://github.com/.../app-release.apk" /></div>
+            <div class="rel-hint">رابط https مباشر لملف الـAPK (أو صفحة المتجر للآيفون). الملف يبقى على مكانه ولا يمر بهذا السيرفر.</div></div>
+        <div><label class="lbl" for="r-notes">شنو الجديد</label><div class="field ta"><textarea id="r-notes" name="notes" maxlength="1000" placeholder="مثال: إضافة جرد الشحنات وتحسينات بالمسح">@draft?.Notes</textarea></div></div>
+        <label style="display:flex;gap:10px;align-items:flex-start;line-height:1.6"><input type="checkbox" name="isRequired" value="true" checked="@(draft?.IsRequired == true)" style="margin-top:4px" /><span><b>تحديث إجباري</b><br /><span class="rel-hint">الموظف ما يكدر يستخدم التطبيق إلا بعد ما يحدّث، والنسخ القديمة تنرفض من السيرفر.</span></span></label>
+    </div></div>
+    <div class="mf"><button class="btn p" type="submit">نشر الإصدار</button><button type="button" class="btn" data-close>إلغاء</button></div>
+</form></div></div>

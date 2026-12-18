@@ -1,0 +1,78 @@
+@model PagedResult<ShipmentLineRow>
+@{
+    ViewData["Title"] = "تقرير الشحنات"; ViewData["Nav"] = "shipments";
+    var f = (ShipmentFilter)ViewBag.Filter;
+    var sum = (ShipmentSummary)ViewBag.Summary;
+    var invoices = (List<string>)ViewBag.Invoices;
+    var me = (AdminScope)Context.Items[AdminScopeFilter.Key]!;
+    var prices = me.CanSeeShipmentPrices;
+    string Q(string? state) => $"invoiceNo={Uri.EscapeDataString(f.InvoiceNo ?? "")}&caseNo={Uri.EscapeDataString(f.CaseNo ?? "")}&partNumber={Uri.EscapeDataString(f.PartNumber ?? "")}&state={state}";
+    var pc = sum.Lines == 0 ? 0 : (int)Math.Round(sum.CountedLines * 100.0 / sum.Lines);
+    var oneShipment = !string.IsNullOrWhiteSpace(f.InvoiceNo);
+    var shown = oneShipment ? f.InvoiceNo!.Trim().ToUpperInvariant() : "كل الشحنات";
+}
+@functions {
+    static string N(int v) => v.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
+    static string M(decimal? v) => v is decimal d ? d.ToString("N2", System.Globalization.CultureInfo.InvariantCulture) : "—";
+}
+<div class="ph">
+    <div><h1>تقرير الشحنات</h1><p class="muted">@shown · @N(sum.CountedLines) من @N(sum.Lines) سطر مجرود (@pc%)</p></div>
+    <div class="acts">
+        <a class="btn" href="/Shipments">@Ui.Icon("box", 16) الشحنات</a>
+        <a class="btn p" href="/Shipments/Export?@Q(f.State)" title="تحميل ملف Excel بنفس الفلتر الظاهر بالصفحة">@Ui.Icon("export", 16) تصدير حسب الفلتر</a>
+    </div>
+</div>
+<div class="kpis" style="margin-bottom:16px">
+    <a class="card kpi" href="/Shipments/Report?@Q("counted")" title="السطور اللي انجردت">
+        <div class="l">@Ui.Icon("part", 18) المجرود</div>
+        <div class="v">@N(sum.CountedLines) <small>من @N(sum.Lines)</small></div>
+        <div class="s">منها مطابق @N(sum.MatchedLines) سطر</div>
+    </a>
+    <a class="card kpi" href="/Shipments/Report?@Q("uncounted")" title="السطور اللي ما انجردت بعد">
+        <div class="l">@Ui.Icon("clock", 18) غير المجرود</div>
+        <div class="v" style="color:var(--wa)">@N(sum.UncountedLines)</div>
+        <div class="s">سطر باقي على الجرد</div>
+    </a>
+    <a class="card kpi" href="/Shipments/Report?@Q("shortage")" title="السطور اللي معدودها أقل من المشحون">
+        <div class="l">@Ui.Icon("alert", 18) النقص</div>
+        <div class="v" style="color:var(--er)">@N(sum.ShortageQty)</div>
+        <div class="s">@N(sum.ShortageLines) سطر@(prices ? $" · القيمة {M(sum.ShortageValue)}" : "")</div>
+    </a>
+    <a class="card kpi" href="/Shipments/Report?@Q("surplus")" title="السطور اللي معدودها أكثر من المشحون">
+        <div class="l">@Ui.Icon("layers", 18) الزيادة</div>
+        <div class="v">@N(sum.SurplusQty)</div>
+        <div class="s">@N(sum.SurplusLines) سطر@(prices ? $" · القيمة {M(sum.SurplusValue)}" : "")</div>
+    </a>
+</div>
+<div class="card" style="overflow:hidden">
+<form class="filters" method="get">
+    <div><label class="lbl" for="f-inv">الشحنة</label><div class="field"><select id="f-inv" name="invoiceNo"><option value="">كل الشحنات</option>@foreach (var x in invoices) { <option value="@x" selected="@(string.Equals(f.InvoiceNo?.Trim(), x, StringComparison.OrdinalIgnoreCase))">@x</option> }</select></div></div>
+    <div><label class="lbl" for="f-case">رقم الصندوق</label><div class="field"><input id="f-case" name="caseNo" value="@f.CaseNo" placeholder="مثال SPD1PPK00101" dir="ltr" /></div></div>
+    <div><label class="lbl" for="f-part">رقم القطعة أو الوصف</label><div class="field"><input id="f-part" name="partNumber" value="@f.PartNumber" placeholder="ابحث برقم القطعة أو اسمها" /></div></div>
+    <div><label class="lbl" for="f-state">الحالة</label><div class="field"><select id="f-state" name="state">
+        <option value="">الكل</option>
+        <option value="uncounted" selected="@(f.State == "uncounted")">غير مجرود</option>
+        <option value="counted" selected="@(f.State == "counted")">مجرود</option>
+        <option value="match" selected="@(f.State == "match")">مطابق</option>
+        <option value="shortage" selected="@(f.State == "shortage")">نقص</option>
+        <option value="surplus" selected="@(f.State == "surplus")">زيادة</option>
+        <option value="diff" selected="@(f.State == "diff")">يوجد فرق</option>
+    </select></div></div>
+    <div class="go"><button class="btn p" type="submit">تصفية</button></div>
+</form>
+    @if (Model.Items.Count == 0) { @await Html.PartialAsync("_Empty", new EmptyVm("لا توجد بيانات", invoices.Count == 0 ? "لا توجد شحنات مستوردة بعد." : "لا توجد سطور مطابقة للتصفية.", "box")) }
+    else {
+    <div class="hscroll"><table>
+        <thead><tr>@if (!oneShipment) { <th>الشحنة</th> }<th>الصندوق</th><th>رقم القطعة</th><th>الوصف</th><th>المشحون</th><th>المعدود</th><th>الفرق والحالة</th><th>الموظف</th>@if (prices) { <th>سعر الوحدة</th><th>قيمة الفرق</th> }</tr></thead>
+        <tbody>
+        @foreach (var r in Model.Items) {
+            <tr>@if (!oneShipment) { <td class="mono">@r.InvoiceNo</td> }<td class="mono">@r.CaseNo</td><td class="mono">@r.PartNumber</td><td class="clip" title="@r.Description">@r.Description</td>
+                <td class="num">@N(r.ShipQuantity)</td><td class="num"><b>@(r.CountedQuantity?.ToString() ?? "—")</b></td>
+                <td><div class="ra" style="justify-content:flex-start">@Ui.Diff(r.CountedQuantity, r.ShipQuantity) @Ui.ShipmentState(r.CountedQuantity, r.ShipQuantity)</div></td><td>@Ui.Who(r.CountedBy)</td>
+                @if (prices) { <td class="num" dir="ltr">@M(r.UnitPrice)</td><td class="num" dir="ltr">@M(r.ValueDifference)</td> }</tr>
+        }
+        </tbody>
+    </table></div>
+    @await Html.PartialAsync("_Pager", PagerVm.Of(Model))
+    }
+</div>

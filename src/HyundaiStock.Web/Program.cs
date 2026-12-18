@@ -52,6 +52,9 @@ builder.Services.AddScoped<SessionService>();
 builder.Services.AddScoped<ExportService>();
 builder.Services.AddScoped<ListExports>();
 builder.Services.AddScoped<MobileService>();
+builder.Services.AddScoped<ShipmentService>();
+builder.Services.AddScoped<ShipmentCountService>();
+builder.Services.AddScoped<AppReleaseService>();
 builder.Services.AddHttpClient("fcm", c => c.Timeout = TimeSpan.FromSeconds(10));
 builder.Services.AddScoped<IStockNotifier, StockNotifier>();
 builder.Services.AddScoped<NewPartRequestService>();
@@ -117,6 +120,9 @@ builder.Services.AddRateLimiter(o =>
     o.RejectionStatusCode = 429;
     o.AddPolicy("login", ctx => RateLimitPartition.GetFixedWindowLimiter(ctx.Connection.RemoteIpAddress?.ToString() ?? "x",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    // The app checks for an update on every start, and a whole office can share one address, so this is wider than the login limit.
+    o.AddPolicy("update", ctx => RateLimitPartition.GetFixedWindowLimiter(ctx.Connection.RemoteIpAddress?.ToString() ?? "x",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 
 builder.Services.Configure<Microsoft.Extensions.WebEncoders.WebEncoderOptions>(o => o.TextEncoderSettings = new System.Text.Encodings.Web.TextEncoderSettings(System.Text.Unicode.UnicodeRanges.All));
@@ -221,6 +227,7 @@ app.Use(async (ctx, next) =>
 app.UseStaticFiles();
 app.UseRouting();
 app.UseRateLimiter();
+app.UseMiddleware<AppUpdateGate>();
 app.UseAuthentication();
 app.UseAuthorization();
 

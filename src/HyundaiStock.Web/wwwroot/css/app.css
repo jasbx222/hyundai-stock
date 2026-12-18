@@ -272,3 +272,35 @@ button.is-busy[disabled],input.is-busy[disabled],.btn.is-busy[disabled]{opacity:
   .pageload-bar i{width:100%;transform:none;background:linear-gradient(90deg,var(--pr),var(--ac))}
   .bspin{border-inline-start-color:currentColor;opacity:.8}
 }
+
+/* ---- App releases (تحديثات التطبيق): one card per release, laid out for desktop, tablet and phone ---- */
+.rels{display:block}
+.rel{display:grid;grid-template-columns:minmax(150px,210px) minmax(0,1fr) auto;grid-template-areas:"ver body acts";gap:12px 20px;align-items:center;padding:18px 20px;border-top:1px solid var(--bd2)}
+.rel:first-child{border-top:0}
+.rel.off{background:#FAFBFC}
+.rel.off .rel-ver b{color:var(--t3)}
+.rel-ver{grid-area:ver;min-width:0}
+.rel-pf{display:inline-flex;align-items:center;gap:6px;color:var(--t2);font-size:12px;font-weight:500;margin-bottom:4px}
+.rel-ver b{display:block;font-size:20px;line-height:28px;letter-spacing:-.2px}
+.rel-ver small{color:var(--t3);font-size:12px}
+.rel-body{grid-area:body;min-width:0}
+.rel-badges{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.rel-notes{margin:0;color:var(--tx);line-height:1.7;overflow-wrap:anywhere;white-space:pre-line}
+.rel-notes.none{color:var(--t3)}
+.rel-meta{margin-top:8px;color:var(--t3);font-size:12px;display:flex;flex-wrap:wrap;gap:4px 14px;overflow-wrap:anywhere}
+.rel-acts{grid-area:acts;display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.rel-acts form{display:contents}
+.relkpis .kpi .v{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.rel-hint{color:var(--t3);font-size:12px;line-height:1.7;margin-top:6px}
+@media (max-width:1100px) and (min-width:901px){
+  .rel{grid-template-columns:minmax(130px,170px) minmax(0,1fr);grid-template-areas:"ver body" "acts acts"}
+  .rel-acts{justify-content:flex-start}
+}
+@media (max-width:900px){
+  .rel{grid-template-columns:minmax(0,1fr);grid-template-areas:"ver" "body" "acts";padding:16px;gap:10px}
+  .rel-ver{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px}
+  .rel-ver .rel-pf{flex-basis:100%;margin:0}
+  .rel-ver b{display:inline}
+  .rel-acts{justify-content:stretch}
+  .rel-acts .btn{flex:1 1 150px;justify-content:center}
+}

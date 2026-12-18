@@ -25,6 +25,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<NewPartRequest> NewPartRequests => Set<NewPartRequest>();
     public DbSet<WorkflowAudit> WorkflowAudits => Set<WorkflowAudit>();
     public DbSet<DeviceRegistration> DeviceRegistrations => Set<DeviceRegistration>();
+    public DbSet<ShipmentBatch> ShipmentBatches => Set<ShipmentBatch>();
+    public DbSet<ShipmentLine> ShipmentLines => Set<ShipmentLine>();
+    public DbSet<AppRelease> AppReleases => Set<AppRelease>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -174,6 +177,37 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasOne(x => x.ActorAdmin).WithMany().HasForeignKey(x => x.ActorAdminId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.ActorUser).WithMany().HasForeignKey(x => x.ActorUserId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.NewPartRequest).WithMany(x => x.Audits).HasForeignKey(x => x.NewPartRequestId).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<ShipmentBatch>(e =>
+        {
+            e.Property(x => x.FileName).HasMaxLength(260);
+            e.Property(x => x.StoredFileName).HasMaxLength(260);
+            e.HasOne(x => x.ImportedByAdmin).WithMany().HasForeignKey(x => x.ImportedByAdminId).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<ShipmentLine>(e =>
+        {
+            e.Property(x => x.InvoiceNo).HasMaxLength(32).IsRequired();
+            e.Property(x => x.CaseNo).HasMaxLength(64).IsRequired();
+            e.Property(x => x.PartNumber).HasMaxLength(64).IsRequired();
+            e.Property(x => x.Description).HasMaxLength(400);
+            e.Property(x => x.UnitPrice).HasPrecision(18, 4);
+            e.Ignore(x => x.Difference);
+            // One line per shipment, case and part: the importer merges repeats, and the database is the last guard.
+            e.HasIndex(x => new { x.InvoiceNo, x.CaseNo, x.PartNumber }).IsUnique();
+            e.HasIndex(x => new { x.BatchId, x.InvoiceNo });
+            e.HasIndex(x => x.PartNumber);
+            e.HasOne(x => x.Batch).WithMany(x => x.Lines).HasForeignKey(x => x.BatchId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.CountedByUser).WithMany().HasForeignKey(x => x.CountedByUserId).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<AppRelease>(e =>
+        {
+            e.Property(x => x.Platform).HasMaxLength(16).IsRequired();
+            e.Property(x => x.VersionName).HasMaxLength(32).IsRequired();
+            e.Property(x => x.DownloadUrl).HasMaxLength(500).IsRequired();
+            e.Property(x => x.Notes).HasMaxLength(1000);
+            // A build number is published once per platform; the service also insists it grows.
+            e.HasIndex(x => new { x.Platform, x.BuildNumber }).IsUnique();
+            e.HasOne(x => x.PublishedByAdmin).WithMany().HasForeignKey(x => x.PublishedByAdminId).OnDelete(DeleteBehavior.Restrict);
         });
         b.Entity<RecountRequest>(e =>
         {

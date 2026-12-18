@@ -24,6 +24,10 @@
                 <option value="1" selected="@(Model.CountType == CountType.Parts)">قطع الغيار فقط</option>
                 <option value="2" selected="@(Model.CountType == CountType.Vehicles)">السيارات فقط</option>
                 <option value="3" selected="@(Model.CountType == CountType.Both)">قطع الغيار والسيارات</option>
+                <option value="4" selected="@(Model.CountType == CountType.Shipments)">جرد الشحنات فقط</option>
+                <option value="5" selected="@(Model.CountType == CountType.PartsAndShipments)">قطع الغيار وجرد الشحنات</option>
+                <option value="6" selected="@(Model.CountType == CountType.VehiclesAndShipments)">السيارات وجرد الشحنات</option>
+                <option value="7" selected="@(Model.CountType == CountType.All)">قطع الغيار والسيارات وجرد الشحنات</option>
             </select></div>@ms.Err("CountType")<div class="hint">التطبيق يعرض للمستخدم أيقونة الجرد المسموحة فقط، والخادم يرفض أي جرد غير مسموح.</div></div>
         <div style="grid-column:1/-1"><label class="allpick"><input type="checkbox" name="CanPickDuplicateRow" value="true" checked="@Model.CanPickDuplicateRow" /><span><b>اختيار السطر عند تكرار رقم القطعة</b></span></label>
             <div class="hint">إذا تكرر رقم القطعة بأكثر من سطر، يشوف المستخدم كل الأسطر برقم السطر والموقع ويختار واحد. بدون هذي الصلاحية يُجرد السطر الافتراضي (أول سطر غير معدود).</div></div>

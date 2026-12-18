@@ -47,6 +47,10 @@ public static class Ui
         return new HtmlString($"<span class=\"bd nd dfb {cls}\" dir=\"ltr\">{(d > 0 ? "+" : "")}{d}</span>");
     }
 
+    /// <summary>State of a shipment line against its shipped quantity: not counted, matching, shortage or surplus.</summary>
+    public static IHtmlContent ShipmentState(int? counted, int shipped) =>
+        Badge(Labels.ShipmentState(counted, shipped), counted is not int c ? "mu" : c == shipped ? "ok" : c < shipped ? "er" : "wa");
+
     /// <summary>Match state of a part: counted equals system quantity or not.</summary>
     public static IHtmlContent Match(int? counted, int system) => counted is not int c ? Badge("غير معدود", "mu") : c == system ? Badge("متطابق", "ok") : Badge("غير متطابق", "er");
     public static IHtmlContent Role(AdminRole r) => Badge(Labels.Role(r), r == AdminRole.MainAdmin ? "rl1" : r == AdminRole.SuperAdmin ? "rl2" : "rl3");

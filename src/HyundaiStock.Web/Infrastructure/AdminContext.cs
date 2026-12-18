@@ -54,6 +54,7 @@ public static class Menu
 {
     public static bool Users(AdminScope s) => s.Role is AdminRole.MainAdmin or AdminRole.SuperAdmin or AdminRole.Admin;
     public static bool Admins(AdminScope s) => s.IsSuper;
+    public static bool AppReleases(AdminScope s) => s.CanPublishAppRelease;
     public static bool Sessions(AdminScope s) => s.CanViewSessions;
     public static bool VinRequests(AdminScope s) => s.Role is AdminRole.Admin or AdminRole.WarehouseManager or AdminRole.VehicleWarehouseManager;
     public static bool ManageOrg(AdminScope s) => s.IsSuper;
@@ -61,6 +62,7 @@ public static class Menu
     public static bool Parts(AdminScope s) => true;
     public static bool Requests(AdminScope s) => s.Role is not (AdminRole.SparePartsManager or AdminRole.VehicleWarehouseManager);
     public static bool Cars(AdminScope s) => s.Role != AdminRole.SparePartsManager;
+    public static bool Shipments(AdminScope s) => s.CanViewShipments;
     public static bool NewParts(AdminScope s) => s.CanReviewNewPart || s.CanFinalApproveNewPart;
     public static bool RecountAsks(AdminScope s) => s.CanRequestRecount;
     public static bool ApprovedParts(AdminScope s) => s.Role is AdminRole.MainAdmin or AdminRole.SuperAdmin or AdminRole.SparePartsManager or AdminRole.Accountant or AdminRole.AccountsManager;

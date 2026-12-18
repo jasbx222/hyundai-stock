@@ -19,7 +19,7 @@ public sealed class LoginRequest
 [Route("api/v1")]
 [Produces("application/json")]
 [Authorize(AuthenticationSchemes = JwtBearerDefaults.AuthenticationScheme)]
-public sealed class MobileApiController(MobileService svc, NewPartRequestService newParts, TokenService tokens) : ControllerBase
+public sealed class MobileApiController(MobileService svc, NewPartRequestService newParts, ShipmentCountService shipments, TokenService tokens) : ControllerBase
 {
     private int UserId => int.Parse(User.FindFirst("sub")!.Value);
 
@@ -56,7 +56,7 @@ public sealed class MobileApiController(MobileService svc, NewPartRequestService
         return Ok(ApiResponse.Ok(new TokenDto(token, "Bearer", exp, await svc.ProfileAsync(u.Id) ?? (object)new { })));
     }
 
-    /// <summary>بيانات المستخدم الحالي ومستودعاته ونوع الجرد المسموح (countType: parts | vehicles | both).</summary>
+    /// <summary>بيانات المستخدم الحالي ومستودعاته ونوع الجرد المسموح (countType: parts | vehicles | both | shipments | parts_shipments | vehicles_shipments | all، مع canCountParts وcanScanVins وcanCountShipments).</summary>
     [HttpGet("me")]
     public async Task<IActionResult> Me() => Ok(ApiResponse.Ok(await svc.ProfileAsync(UserId)));
 
@@ -87,6 +87,26 @@ public sealed class MobileApiController(MobileService svc, NewPartRequestService
     /// <summary>مسح VIN مركبة مع GPS.</summary>
     [HttpPost("vins/scan")]
     public async Task<IActionResult> Scan([FromBody] ScanInput input) => From(await svc.ScanVinAsync(UserId, input), "تم تسجيل المركبة");
+
+    /// <summary>الشحنات المستوردة (رقم الشحنة وعدد سطورها والمجرود منها). لمن نوع جرده يشمل الشحنات فقط (403 غير ذلك).</summary>
+    [HttpGet("shipments")]
+    public async Task<IActionResult> Shipments([FromQuery] string? search, [FromQuery] int page = 1, [FromQuery] int pageSize = 10)
+    {
+        var r = await shipments.ShipmentsAsync(UserId, new PageQuery(page, pageSize, search));
+        return r.Error != null ? StatusCode(r.Status, ApiResponse.Fail(r.Error)) : Ok(ApiResponse.Ok(PageDto<MobileShipment>.From(r.Data!)));
+    }
+
+    /// <summary>سطور شحنة (رقم الصندوق، رقم القطعة، الاسم). invoiceNo وcaseNo يحدّدان الشحنة والصندوق، وcode = رقم القطعة الممسوح بعد التطبيع. بدون كمية الشحنة ولا السعر (جرد أعمى).</summary>
+    [HttpGet("shipments/lines")]
+    public async Task<IActionResult> ShipmentLines([FromQuery] string? invoiceNo, [FromQuery] string? caseNo, [FromQuery] string? search, [FromQuery] bool? counted, [FromQuery] bool? mine, [FromQuery] string? code, [FromQuery] int page = 1, [FromQuery] int pageSize = 10)
+    {
+        var r = await shipments.LinesAsync(UserId, new PageQuery(page, pageSize, search), invoiceNo, caseNo, counted, mine == true, code);
+        return r.Error != null ? StatusCode(r.Status, ApiResponse.Fail(r.Error)) : Ok(ApiResponse.Ok(PageDto<MobileShipmentLine>.From(r.Data!)));
+    }
+
+    /// <summary>جرد سطر شحنة بدون موقع داخل المخزن (lineId أو رقم الشحنة + الصندوق + القطعة). السطر المعدود يعيد عدّه نفس الموظف فقط، وغيره يستلم 409 باسم من عدّه.</summary>
+    [HttpPost("shipments/counts")]
+    public async Task<IActionResult> CountShipment([FromBody] ShipmentCountInput input) => From(await shipments.CountAsync(UserId, input), "تم حفظ العد");
 
     /// <summary>نوع المركبة لرقم VIN (من ملف الجلسة) قبل تسجيلها.</summary>
     [HttpGet("vins/lookup")]

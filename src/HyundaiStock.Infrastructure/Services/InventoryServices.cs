@@ -9,7 +9,22 @@ public sealed record PartRow(int Id, string PartNumber, string Description, int?
 public sealed record RecountListRow(int Id, string PartNumber, string RequestedBy, string AssignedTo, DateTime CreatedAt, RecountStatus Status, int? ResultQuantity);
 public sealed record ChangeLogRow(int Id, string Field, string? OldValue, string? NewValue, string ChangedBy, string Source, DateTime CreatedAt);
 public sealed record RecountRow(int Id, string UserName, string RequestedBy, RecountStatus Status, int? ResultQuantity, DateTime CreatedAt, DateTime? CompletedAt);
-public sealed record VinRow(int Id, string Vin, string SessionName, string UserName, string WarehouseName, string BranchName, double? Latitude, double? Longitude, DateTime CreatedAt, string? VehicleType = null, int? ManufactureYear = null);
+/// <summary>One line of the cars page: a scanned chassis (شاصي مجرود, has a scanner and a scan time) or a session-file chassis nobody scanned yet (شاصي غير مجرود).</summary>
+public sealed record CarRow(int Id, string Vin, bool Scanned, string SessionName, string? UserName, string? WarehouseName, string? BranchName, double? Latitude, double? Longitude, DateTime? ScannedAt, string? VehicleType, int? ManufactureYear);
+
+/// <summary>Filters of the cars page. The Excel "export by filter" takes the same object, so the file matches the page.</summary>
+public sealed class VinFilter
+{
+    public const string Scanned = "scanned";
+    public const string Unscanned = "unscanned";
+    public int? SessionId { get; set; }
+    public int? BranchId { get; set; }
+    public int? WarehouseId { get; set; }
+    /// <summary>The app employee who scanned the chassis. Unscanned chassis have no scanner, so this filter keeps scanned rows only.</summary>
+    public int? UserId { get; set; }
+    /// <summary>"scanned", "unscanned", or empty for both.</summary>
+    public string? Status { get; set; }
+}
 public sealed record MissingVinRow(int Id, string Vin, string? VehicleType, int? ManufactureYear, string? WarehouseName, string? BranchName, string SessionName, DateTime CreatedAt);
 public sealed record VinReqRow(int Id, string CurrentVin, string NewVin, string Reason, string RequestedBy, string? ApprovedBy, RequestStatus Status, DateTime CreatedAt, DateTime? ApprovedAt);
 public sealed record SessionRow(int Id, int Year, SessionStatus Status, string StartedBy, DateTime StartedAt, DateTime? EndedAt, string FileName, int Parts, int Vins, string Name = "", SessionKind Kind = SessionKind.Annual, int? Month = null);
@@ -225,15 +240,99 @@ public sealed class VinService(AppDbContext db, SessionLookup sessions)
         return q.Where(x => branches.Contains(x.BranchId));
     }
 
-    public Task<PagedResult<VinRow>> ListAsync(PageQuery p, AdminScope s, int? sessionId = null)
+    private IQueryable<ExpectedVin> ScopedExpected(AdminScope s)
     {
-        var q = Scoped(s);
-        if (sessionId is int y) q = q.Where(x => x.SessionId == y);
-        if (p.Term is string t) q = q.Where(x => x.Vin.Contains(t) || x.User!.Name.Contains(t) || x.Warehouse!.Name.Contains(t));
-        var rows = q.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id).Select(x => new VinRow(x.Id, x.Vin, x.Session!.Name, x.User!.Name, x.Warehouse!.Name, x.Branch!.Name, x.Latitude, x.Longitude, x.CreatedAt,
-            db.ExpectedVins.Where(e => e.SessionId == x.SessionId && e.Vin == x.Vin).Select(e => e.Model).FirstOrDefault(),
-            db.ExpectedVins.Where(e => e.SessionId == x.SessionId && e.Vin == x.Vin).Select(e => e.ManufactureYear).FirstOrDefault()));
-        return Task.FromResult(Paging.Build(rows, p));
+        var q = db.ExpectedVins.AsNoTracking().AsQueryable();
+        if (s.IsUnrestricted) return q;
+        if (s.Role == AdminRole.WarehouseManager) { var ids = s.Warehouses.ToList(); return q.Where(x => x.WarehouseId != null && ids.Contains(x.WarehouseId.Value)); }
+        var branches = s.Branches.ToList();
+        return q.Where(x => x.BranchId != null && branches.Contains(x.BranchId.Value));
+    }
+
+    /// <summary>Scanned chassis of the session after scope, branch, warehouse, employee and search. The scope is applied first, so a filter can only narrow it.</summary>
+    private IQueryable<ScannedVin> ScannedSource(VinFilter f, int sid, string? term, AdminScope s)
+    {
+        var q = Scoped(s).Where(x => x.SessionId == sid);
+        if (f.BranchId is int b) q = q.Where(x => x.BranchId == b);
+        if (f.WarehouseId is int w) q = q.Where(x => x.WarehouseId == w);
+        if (f.UserId is int u) q = q.Where(x => x.UserId == u);
+        if (term != null) q = q.Where(x => x.Vin.Contains(term) || x.User!.Name.Contains(term) || x.Warehouse!.Name.Contains(term));
+        return q;
+    }
+
+    /// <summary>Chassis of the session file that nobody scanned yet, after scope, branch, warehouse and search.</summary>
+    private IQueryable<ExpectedVin> UnscannedSource(VinFilter f, int sid, string? term, AdminScope s)
+    {
+        var q = ScopedExpected(s).Where(x => x.SessionId == sid && !db.ScannedVins.Any(v => v.SessionId == x.SessionId && v.Vin == x.Vin));
+        if (f.BranchId is int b) q = q.Where(x => x.BranchId == b);
+        if (f.WarehouseId is int w) q = q.Where(x => x.WarehouseId == w);
+        if (term != null) q = q.Where(x => x.Vin.Contains(term) || (x.Model != null && x.Model.Contains(term)) || (x.Warehouse != null && x.Warehouse.Name.Contains(term)));
+        return q;
+    }
+
+    /// <summary>
+    /// Scanned chassis first (newest scan first), then the unscanned ones by VIN. The session is the chosen one, else the latest, because
+    /// "unscanned" only has a meaning inside one session file. Both lists are paged as one sequence.
+    /// </summary>
+    public async Task<PagedResult<CarRow>> ListAsync(VinFilter f, PageQuery p, AdminScope s)
+    {
+        var session = await sessions.ForSessionAsync(f.SessionId);
+        var sid = session?.Id ?? -1;
+        var sname = session?.Name ?? "";
+        var term = p.Term;
+        var wantScanned = f.Status != VinFilter.Unscanned;
+        var wantUnscanned = f.Status != VinFilter.Scanned && f.UserId == null;
+        var scanned = ScannedSource(f, sid, term, s);
+        var unscanned = UnscannedSource(f, sid, term, s);
+        var cs = wantScanned ? await scanned.CountAsync() : 0;
+        var cu = wantUnscanned ? await unscanned.CountAsync() : 0;
+        var total = cs + cu;
+        var size = p.SafeSize;
+        var page = Math.Min(p.SafePage, Math.Max(1, (int)Math.Ceiling(total / (double)size)));
+        var skip = (long)(page - 1) * size;
+        var items = new List<CarRow>();
+        if (skip < cs)
+        {
+            var take = (int)Math.Min(size, cs - skip);
+            items.AddRange(await scanned.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id).Skip((int)skip).Take(take)
+                .Select(x => new CarRow(x.Id, x.Vin, true, sname, x.User!.Name, x.Warehouse!.Name, x.Branch!.Name, x.Latitude, x.Longitude, x.CreatedAt,
+                    db.ExpectedVins.Where(e => e.SessionId == x.SessionId && e.Vin == x.Vin).Select(e => e.Model).FirstOrDefault(),
+                    db.ExpectedVins.Where(e => e.SessionId == x.SessionId && e.Vin == x.Vin).Select(e => e.ManufactureYear).FirstOrDefault())).ToListAsync());
+        }
+        var room = size == int.MaxValue ? int.MaxValue : size - items.Count;
+        if (wantUnscanned && room > 0)
+        {
+            var from = (int)Math.Max(0, skip - cs);
+            items.AddRange(await unscanned.OrderBy(x => x.Vin).ThenBy(x => x.Id).Skip(from).Take(room)
+                .Select(x => new CarRow(x.Id, x.Vin, false, sname, null, x.Warehouse != null ? x.Warehouse.Name : null, x.Branch != null ? x.Branch.Name : null, null, null, null, x.Model, x.ManufactureYear)).ToListAsync());
+        }
+        return new PagedResult<CarRow> { Items = items, Page = page, PageSize = size, TotalCount = total };
+    }
+
+    /// <summary>Employees who scanned a chassis in the session, inside the caller's scope. Feeds the employee filter.</summary>
+    public async Task<List<NamedItem>> ScannersAsync(AdminScope s, int? sessionId)
+    {
+        var sid = (await sessions.ForSessionAsync(sessionId))?.Id ?? -1;
+        var rows = await Scoped(s).Where(x => x.SessionId == sid).Select(x => new { x.UserId, x.User!.Name }).Distinct().ToListAsync();
+        return rows.OrderBy(x => x.Name).Select(x => new NamedItem(x.UserId, x.Name, null)).ToList();
+    }
+
+    public static readonly string[] ExportHeaders = { "VIN", "Status", "Vehicle Type", "Manufacture Year", "Session", "User", "Warehouse", "Branch", "Date", "Latitude", "Longitude", "Map Link" };
+    private static readonly double[] ExportWidths = { 22, 14, 18, 14, 18, 20, 24, 16, 20, 12, 12, 40 };
+
+    /// <summary>Excel "export by filter" of the cars page: exactly the rows the page lists for the same session, search and filters. Admins and accounts only.</summary>
+    public async Task<(ExportFile? File, bool Forbidden)> ExportAsync(VinFilter f, string? search, AdminScope s)
+    {
+        if (!s.CanExportCars) return (null, true);
+        var session = await sessions.ForSessionAsync(f.SessionId);
+        var all = await ListAsync(f, new PageQuery(1, 10, search) { Unpaged = true }, s);
+        var label = session == null ? "no-session" : Labels.SessionCode(session.Kind, session.Year, session.Month);
+        var file = ExportService.Build("Cars", $"Cars-{label}", ExportHeaders, ExportWidths, all.Items.Select(x => new object?[]
+        {
+            x.Vin, x.Scanned ? "Scanned" : "Not Scanned", x.VehicleType ?? "", x.ManufactureYear, x.SessionName, x.UserName ?? "", x.WarehouseName ?? "", x.BranchName ?? "",
+            x.ScannedAt is DateTime d ? ExportService.Stamp(d) : "", x.Latitude, x.Longitude, ExportService.MapLink(x.Latitude, x.Longitude)
+        }));
+        return (file, false);
     }
 
     /// <summary>Vehicle differences: VINs of the session file that nobody has scanned yet.</summary>

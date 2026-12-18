@@ -27,6 +27,7 @@ else
     var sys = new List<(string key, string icon, string text, string url, string tip)> { ("home", "home", "لوحة التحكم", "/", "ملخص الجرد والإحصائيات وآخر النشاطات") };
     if (Menu.Users(s)) sys.Add(("users", "users", "المستخدمين", "/Users", "مستخدمو تطبيق الجرد على الهاتف وفروعهم ومخازنهم"));
     if (Menu.Admins(s)) sys.Add(("admins", "shield", "المشرفين", "/Admins", "حسابات الدخول إلى لوحة التحكم وصلاحياتها"));
+    if (Menu.AppReleases(s)) sys.Add(("appreleases", "phone", "تحديثات التطبيق", "/AppReleases", "نشر إصدار جديد من تطبيق الجرد ليظهر للموظفين زر تنزيل النسخة الجديدة"));
     if (Menu.Org(s)) sys.Add(("branches", "branch", "الفروع", "/Branches", "فروع الشركة وأرقامها في نظام هيونداي"));
     if (Menu.Org(s)) sys.Add(("warehouses", "box", "المخازن", "/Warehouses", "مخازن كل فرع وأرقامها"));
     var inv = new List<(string key, string icon, string text, string url, string tip)>();
@@ -35,6 +36,7 @@ else
     if (Menu.NewParts(s)) inv.Add(("newparts", "plus", "طلبات إضافة قطعة", "/NewParts", "طلبات إضافة قطعة غير موجودة في جلسة الجرد"));
     if (Menu.ApprovedParts(s)) inv.Add(("approvedparts", "plus", "القطع الجديدة", "/ApprovedParts", "القطع المضافة للجرد بعد موافقة مدير قطع الغيار ثم الحسابات على طلب الإضافة"));
     if (Menu.Parts(s)) inv.Add(("parts", "part", "قطع الغيار", "/Parts", "قطع الجلسة: كمية النظام والكمية المعدودة والفروقات"));
+    if (Menu.Shipments(s)) inv.Add(("shipments", "box", "جرد الشحنات", "/Shipments", "استيراد ملفات الشحنات ومتابعة جردها: المجرود وغير المجرود والنقص والزيادة"));
     if (Menu.Finance(s)) inv.Add(("finance", "export", "فروقات المخزون المالية", "/Finance", "كمية النظام والمعدودة والسعر والقيمة المالية"));
     if (Menu.Cars(s)) inv.Add(("cars", "car", "المركبات", "/Cars", "المركبات الممسوحة برقم الشاصي من التطبيق"));
     if (Menu.VinRequests(s)) inv.Add(("vinrequests", "vin", "طلبات تصحيح رقم الشاصي", "/VinRequests", "طلبات تصحيح رقم الشاصي المرسلة من التطبيق"));
