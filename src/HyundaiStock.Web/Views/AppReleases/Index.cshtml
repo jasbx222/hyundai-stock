@@ -17,13 +17,13 @@
     {
         var has = current.TryGetValue(platform, out var cur);
         <div class="card kpi">
-            <div class="l">@Ui.Icon("phone", 18) @PlatformName(platform) · الإصدار المعروض</div>
+            <div class="l">@Ui.Icon("phone", 18) @PlatformName(platform)</div>
             @if (has) {
                 <div class="v mono" dir="ltr">@cur!.VersionName <small>build @cur.BuildNumber</small></div>
-                <div class="s">@Ui.Day(cur.CreatedAt)@(cur.IsRequired ? " · تحديث إجباري" : "")</div>
+                <div class="s">الإصدار المعروض · @Ui.Day(cur.CreatedAt)@(cur.IsRequired ? " · إجباري" : "")</div>
             } else {
                 <div class="v" style="color:var(--t3)">—</div>
-                <div class="s">ما نُشر إصدار لهذه المنصة بعد</div>
+                <div class="s">ما نُشر إصدار بعد</div>
             }
         </div>
     }

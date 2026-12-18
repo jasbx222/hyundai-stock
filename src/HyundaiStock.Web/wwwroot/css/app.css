@@ -304,3 +304,9 @@ button.is-busy[disabled],input.is-busy[disabled],.btn.is-busy[disabled]{opacity:
   .rel-acts{justify-content:stretch}
   .rel-acts .btn{flex:1 1 150px;justify-content:center}
 }
+@media (max-width:560px){
+  /* The two platform cards stay side by side on a phone instead of filling the screen with empty cards. */
+  .relkpis{grid-template-columns:1fr 1fr!important;gap:10px}
+  .relkpis .kpi{padding:14px}
+  .relkpis .kpi .v{font-size:20px}
+}

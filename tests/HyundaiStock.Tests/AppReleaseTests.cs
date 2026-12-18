@@ -245,7 +245,7 @@ public sealed class AppUpdateApiTests : IClassFixture<ApiFactory>
         Assert.Contains("تحديثات التطبيق", home); // the menu entry
         var list = await main.GetStringAsync("/AppReleases");
         Assert.Contains("نشر إصدار جديد", list);
-        Assert.Contains("ما نُشر إصدار لهذه المنصة بعد", list);
+        Assert.Contains("ما نُشر إصدار بعد", list);
 
         var post = await main.PostAsync("/AppReleases/Publish", new FormUrlEncodedContent(new Dictionary<string, string>
         {
