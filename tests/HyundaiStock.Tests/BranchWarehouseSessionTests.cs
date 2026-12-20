@@ -208,4 +208,39 @@ public sealed class BranchWarehouseSessionTests
         }
         Assert.Equal(before, await f.Db.Sessions.CountAsync());
     }
+
+    [Fact]
+    public async Task Each_chosen_branch_can_have_its_own_warehouse()
+    {
+        var f = await Open();
+        using var _ = f.Factory; await using var __ = f.Scope;
+        var all = await f.Db.Branches.OrderBy(x => x.Id).Take(2).ToListAsync();
+        var (a, b) = (all[0], all[1]);
+        var wa = await f.Db.Warehouses.Where(x => x.BranchId == a.Id).OrderBy(x => x.Id).FirstAsync();
+        var wb = await f.Db.Warehouses.Where(x => x.BranchId == b.Id).OrderBy(x => x.Id).FirstAsync();
+        Task<(OpResult Result, int Count)> Many(int month, MemoryStream file, Dictionary<int, int> byBranch) =>
+            f.Svc.StartManyAsync(SessionKind.Monthly, 2031, month, new[] { ((Stream)file, "m.xlsx", file.Length) }, f.Me, new[] { a.Id, b.Id }, null, byBranch);
+
+        // A warehouse of the other branch is refused and nothing is created.
+        var before = await f.Db.Sessions.CountAsync();
+        using (var file = Workbook(("WB-A", a.Number), ("WB-B", b.Number)))
+        {
+            var (result, count) = await Many(1, file, new() { [a.Id] = wb.Id });
+            Assert.False(result.Ok); Assert.Equal(0, count); Assert.Contains(a.Name, result.Error);
+        }
+        Assert.Equal(before, await f.Db.Sessions.CountAsync());
+
+        // Branch A counts one warehouse, branch B counts all of its warehouses.
+        using (var file = Workbook(("WB-A", a.Number), ("WB-B", b.Number)))
+        {
+            var (result, count) = await Many(1, file, new() { [a.Id] = wa.Id });
+            Assert.True(result.Ok, result.Error); Assert.Equal(2, count);
+        }
+        var sa = await f.Db.Sessions.SingleAsync(x => x.BranchId == a.Id);
+        var sb = await f.Db.Sessions.SingleAsync(x => x.BranchId == b.Id);
+        Assert.Equal(wa.Id, sa.WarehouseId); Assert.Contains(wa.Name, sa.Name);
+        Assert.Null(sb.WarehouseId); Assert.DoesNotContain(wb.Name, sb.Name);
+        Assert.Equal(wa.Id, (await f.Db.InventoryParts.SingleAsync(x => x.SessionId == sa.Id)).WarehouseId);
+        Assert.Null((await f.Db.InventoryParts.SingleAsync(x => x.SessionId == sb.Id)).WarehouseId);
+    }
 }

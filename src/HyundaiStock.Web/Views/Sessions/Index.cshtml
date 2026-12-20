@@ -63,20 +63,32 @@
         <div class="field" role="group" aria-labelledby="session-branch-lbl" style="display:flex;flex-wrap:wrap;gap:6px 18px;padding:8px 4px">
             @foreach (var b in scopeOpts.Branches) { <label style="display:inline-flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" name="branchId" value="@b.Id" onchange="sessionScopeSync()" /> @b.Name</label> }
         </div>
-        <label class="lbl" for="session-warehouse">المخزن</label>
-        <div class="field"><select id="session-warehouse" name="warehouseId">
-            <option value="">كل مخازن الفرع</option>
-            @foreach (var w in scopeOpts.Warehouses) { <option value="@w.Id" data-branch="@w.BranchId" hidden disabled>@w.Name</option> }
-        </select></div>
+        <div id="session-warehouses" style="display:none">
+            <span class="lbl">مخازن الفروع المعلّمة</span>
+            <p class="hint" style="margin-top:0">لكل فرع معلّم قائمة مخازنه. اترك «كل مخازن الفرع» حتى تكون الجلسة للفرع كله، أو اختر مخزناً حتى تكون الجلسة له فقط.</p>
+            @foreach (var b in scopeOpts.Branches)
+            {
+                <div class="field" data-wh-branch="@b.Id" style="display:none;margin-bottom:8px">
+                    <label for="session-wh-@b.Id" style="font-weight:600">مخازن فرع @b.Name</label>
+                    <select id="session-wh-@b.Id" name="warehouseByBranch[@b.Id]" disabled>
+                        <option value="">كل مخازن فرع @b.Name</option>
+                        @foreach (var w in scopeOpts.Warehouses.Where(x => x.BranchId == b.Id)) { <option value="@w.Id">@w.Name (فرع @b.Name)</option> }
+                    </select>
+                </div>
+            }
+        </div>
         <script>
-            // The warehouse list follows the branch, and only when exactly one branch is ticked (a warehouse belongs to one branch).
+            // Every ticked branch shows its own warehouses, named after the branch, so it is clear which branch each belongs to.
             function sessionScopeSync() {
-                var ticked = Array.prototype.filter.call(document.querySelectorAll('input[name=branchId]'), function (c) { return c.checked; });
-                var b = ticked.length === 1 ? ticked[0].value : '', w = document.getElementById('session-warehouse');
-                if (w.dataset.branch !== b) w.value = '';
-                w.dataset.branch = b;
-                Array.prototype.forEach.call(w.options, function (o) { if (!o.value) return; var ok = o.dataset.branch === b; o.hidden = !ok; o.disabled = !ok; });
-                w.disabled = !b;
+                var any = false;
+                Array.prototype.forEach.call(document.querySelectorAll('input[name=branchId]'), function (c) {
+                    var box = document.querySelector('[data-wh-branch="' + c.value + '"]');
+                    box.style.display = c.checked ? '' : 'none';  // not the hidden attribute: .field sets its own display
+                    box.querySelector('select').disabled = !c.checked;
+                    if (!c.checked) box.querySelector('select').value = '';
+                    any = any || c.checked;
+                });
+                document.getElementById('session-warehouses').style.display = any ? '' : 'none';
             }
             sessionScopeSync();
         </script>

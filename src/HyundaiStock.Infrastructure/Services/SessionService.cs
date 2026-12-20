@@ -333,8 +333,10 @@ public sealed class SessionService(AppDbContext db, ExcelImportService importer,
     /// <summary>Starts one session per chosen branch from the same file(s). With one branch (or none) it is the plain start. With several, each row goes to the session
     /// of the branch its BranchNo. / Branch column names, so the numbers must be registered; rows of branches that were not chosen are left out.
     /// Every branch is checked first (open overlap, month already used, rows present) and nothing is created if any fails.
-    /// Count = sessions opened. A warehouse belongs to one branch, so it cannot be combined with several.</summary>
-    public async Task<(OpResult Result, int Count)> StartManyAsync(SessionKind kind, int year, int? month, IReadOnlyList<(Stream file, string fileName, long length)> files, AdminScope s, IReadOnlyList<int> branchIds, int? warehouseId = null)
+    /// Count = sessions opened. <paramref name="warehouseByBranch"/> picks one warehouse for a chosen branch (its session then counts that warehouse only; a branch without an entry counts all its warehouses).
+    /// <paramref name="warehouseId"/> is the same for the single-branch case.</summary>
+    public async Task<(OpResult Result, int Count)> StartManyAsync(SessionKind kind, int year, int? month, IReadOnlyList<(Stream file, string fileName, long length)> files, AdminScope s, IReadOnlyList<int> branchIds, int? warehouseId = null,
+        IReadOnlyDictionary<int, int>? warehouseByBranch = null)
     {
         static (OpResult, int) Fail(string error) => (OpResult.Fail(error), 0);
         if (!s.CanStartSession) return Fail("فتح جلسة الجرد لمدير الحسابات فقط");
@@ -351,7 +353,8 @@ public sealed class SessionService(AppDbContext db, ExcelImportService importer,
         }
         if (files.Sum(x => x.length) > opt.Value.MaxUploadBytes) return Fail("حجم الملفات أكبر من المسموح");
         var picked = branchIds.Distinct().ToList();
-        if (warehouseId != null && picked.Count > 1) return Fail("المخزن يتبع فرعاً واحداً، اختر فرعاً واحداً مع المخزن");
+        if (warehouseId != null && picked.Count > 1) return Fail("المخزن يتبع فرعاً واحداً، اختر مخزن كل فرع من قائمة مخازن ذاك الفرع");
+        if (warehouseId != null && warehouseByBranch is { Count: > 0 }) return Fail("اختر المخزن مرة وحدة");
 
         var scopes = new List<StartScope>();
         if (warehouseId is int wid)
@@ -367,7 +370,13 @@ public sealed class SessionService(AppDbContext db, ExcelImportService importer,
             {
                 var bn = await db.Branches.AsNoTracking().Where(x => x.Id == bid).Select(x => x.Name).FirstOrDefaultAsync();
                 if (bn == null) return Fail("الفرع غير موجود");
-                scopes.Add(new(bid, null, bn, null));
+                if (warehouseByBranch != null && warehouseByBranch.TryGetValue(bid, out var pickedWarehouse))
+                {
+                    var wn = await db.Warehouses.AsNoTracking().Where(x => x.Id == pickedWarehouse && x.BranchId == bid).Select(x => x.Name).FirstOrDefaultAsync();
+                    if (wn == null) return Fail($"المخزن المختار لا يتبع فرع «{bn}»");
+                    scopes.Add(new(bid, pickedWarehouse, bn, wn));
+                }
+                else scopes.Add(new(bid, null, bn, null));
             }
         foreach (var sc in scopes)
         {
@@ -394,22 +403,15 @@ public sealed class SessionService(AppDbContext db, ExcelImportService importer,
         if (res.Errors.Count > 0) return Fail(string.Join("\n", res.Errors.Take(15)) + (res.Errors.Count > 15 ? $"\n… و{res.Errors.Count - 15} أخطاء أخرى" : ""));
 
         var work = new List<(StartScope Scope, List<InventoryPart> Parts, List<ExpectedVin> Vins)>();
-        if (scopes.Count == 1)
+        foreach (var sc in scopes)
         {
-            var sc = scopes[0];
-            if (sc.BranchId != null && !KeepScope(res, sc.BranchId.Value, sc.WarehouseId))
-                return Fail($"الملف لا يحتوي بيانات لـ {Labels.SessionScopeLabel(sc.BranchName, sc.WarehouseName)}. ارفع ملف هذا الفرع أو المخزن");
-            work.Add((sc, res.Parts, res.Vins));
+            var (parts, vins) = RowsOf(res, sc);
+            if (parts.Count == 0 && vins.Count == 0 && sc.BranchId != null)
+                return Fail(scopes.Count == 1
+                    ? $"الملف لا يحتوي بيانات لـ {Labels.SessionScopeLabel(sc.BranchName, sc.WarehouseName)}. ارفع ملف هذا الفرع أو المخزن"
+                    : $"الملف لا يحتوي صفوفاً لـ {Labels.SessionScopeLabel(sc.BranchName, sc.WarehouseName)}. تأكد أن رقم الفرع (BranchNo.) أو اسمه بالملف يطابق الفرع المسجّل، أو احذف هذا الفرع من الاختيار");
+            work.Add((sc, parts, vins));
         }
-        else
-            foreach (var sc in scopes)
-            {
-                var parts = res.Parts.Where(p => p.BranchId == sc.BranchId).ToList();
-                var vins = res.Vins.Where(v => v.BranchId == sc.BranchId).ToList();
-                if (parts.Count == 0 && vins.Count == 0)
-                    return Fail($"الملف لا يحتوي صفوفاً لفرع «{sc.BranchName}». تأكد أن رقم الفرع (BranchNo.) أو اسمه بالملف يطابق الفرع المسجّل، أو احذف هذا الفرع من الاختيار");
-                work.Add((sc, parts, vins));
-            }
 
         string stored, shownName;
         if (buffers.Count == 1)
@@ -501,18 +503,19 @@ public sealed class SessionService(AppDbContext db, ExcelImportService importer,
         finally { db.ChangeTracker.AutoDetectChangesEnabled = prevDetect; }
     }
 
-    /// <summary>Keeps the rows of the session branch (and warehouse). A row of a branch with no warehouse is placed in the session warehouse.
-    /// Returns false when nothing is left.</summary>
-    private static bool KeepScope(ImportResult res, int branchId, int? warehouseId)
+    /// <summary>The rows of one session scope. A scope has its own branch, so its rows never overlap another scope's. For a warehouse scope, rows of the branch with no
+    /// warehouse are placed in that warehouse and rows that name another warehouse are left out. The whole company (no branch) takes everything.</summary>
+    private static (List<InventoryPart> Parts, List<ExpectedVin> Vins) RowsOf(ImportResult res, StartScope sc)
     {
-        res.Parts.RemoveAll(p => p.BranchId != branchId || (warehouseId != null && p.WarehouseId != null && p.WarehouseId != warehouseId));
-        res.Vins.RemoveAll(v => v.BranchId != branchId || (warehouseId != null && v.WarehouseId != null && v.WarehouseId != warehouseId));
-        if (warehouseId != null)
+        if (sc.BranchId == null) return (res.Parts, res.Vins);
+        var parts = res.Parts.Where(p => p.BranchId == sc.BranchId && (sc.WarehouseId == null || p.WarehouseId == null || p.WarehouseId == sc.WarehouseId)).ToList();
+        var vins = res.Vins.Where(v => v.BranchId == sc.BranchId && (sc.WarehouseId == null || v.WarehouseId == null || v.WarehouseId == sc.WarehouseId)).ToList();
+        if (sc.WarehouseId != null)
         {
-            foreach (var p in res.Parts) p.WarehouseId = warehouseId;
-            foreach (var v in res.Vins) v.WarehouseId = warehouseId;
+            foreach (var p in parts) p.WarehouseId = sc.WarehouseId;
+            foreach (var v in vins) v.WarehouseId = sc.WarehouseId;
         }
-        return res.Parts.Count > 0 || res.Vins.Count > 0;
+        return (parts, vins);
     }
 
     public async Task<OpResult> EndAsync(int id, AdminScope s)

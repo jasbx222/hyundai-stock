@@ -140,7 +140,7 @@ public sealed class SessionsController(SessionService svc, ListExports xl) : Das
 
     [HttpPost, Roles(AdminRole.AccountsManager)]
     [RequestSizeLimit(25 * 1024 * 1024)]
-    public async Task<IActionResult> Start(int? year, List<IFormFile>? file, SessionKind kind = SessionKind.Annual, int? month = null, List<int>? branchId = null, int? warehouseId = null)
+    public async Task<IActionResult> Start(int? year, List<IFormFile>? file, SessionKind kind = SessionKind.Annual, int? month = null, List<int>? branchId = null, int? warehouseId = null, [FromForm(Name = "warehouseByBranch")] Dictionary<int, int?>? warehouseByBranch = null)
     {
         if (!ModelState.IsValid) return Done(OpResult.Fail("السنة غير صالحة، أدخل سنة بين 2000 و2100"), "");
         var picked = (file ?? new()).Where(f => f.Length > 0).ToList();
@@ -149,7 +149,8 @@ public sealed class SessionsController(SessionService svc, ListExports xl) : Das
         try
         {
             var input = picked.Select((f, i) => (streams[i], f.FileName, f.Length)).ToList();
-            var (result, count) = await svc.StartManyAsync(kind, year ?? Ui.Local(DateTime.UtcNow).Year, month, input, Scope, (branchId ?? new()).Where(x => x > 0).ToList(), warehouseId);
+            var (result, count) = await svc.StartManyAsync(kind, year ?? Ui.Local(DateTime.UtcNow).Year, month, input, Scope, (branchId ?? new()).Where(x => x > 0).ToList(), warehouseId,
+                (warehouseByBranch ?? new()).Where(x => x.Value is > 0).ToDictionary(x => x.Key, x => x.Value!.Value));
             return Done(result, count > 1 ? $"تم بدء {count} جلسات جرد، جلسة لكل فرع" : "تم بدء جلسة الجرد");
         }
         finally { foreach (var st in streams) await st.DisposeAsync(); }
