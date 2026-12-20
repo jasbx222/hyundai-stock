@@ -63,8 +63,8 @@ public sealed class ListExports(BranchService branches, WarehouseService warehou
     public async Task<ExportFile> SessionsAsync(string? search)
     {
         var rows = (await sessions.ListAsync(All(search))).Items;
-        string[] h = { "Session", "Type", "Year", "Month", "Status", "Started By", "Started At", "Ended At", "File", "Parts", "VINs" };
-        return ExportService.Build("Sessions", "Sessions", h, new[] { 24.0, 10, 10, 8, 14, 22, 20, 20, 36, 10, 10 },
-            rows.Select(x => new object?[] { x.Name, Labels.SessionKindLabel(x.Kind), x.Year, x.Month, Labels.Session(x.Status), x.StartedBy, x.StartedAt, x.EndedAt, x.FileName, x.Parts, x.Vins }));
+        string[] h = { "Session", "Type", "Year", "Month", "Status", "Started By", "Started At", "Ended At", "File", "Parts", "VINs", "Branch", "Warehouse" };
+        return ExportService.Build("Sessions", "Sessions", h, new[] { 24.0, 10, 10, 8, 14, 22, 20, 20, 36, 10, 10, 20, 20 },
+            rows.Select(x => new object?[] { x.Name, Labels.SessionKindLabel(x.Kind), x.Year, x.Month, Labels.Session(x.Status), x.StartedBy, x.StartedAt, x.EndedAt, x.FileName, x.Parts, x.Vins, x.BranchName ?? "", x.WarehouseName ?? "" }));
     }
 }

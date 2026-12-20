@@ -4,22 +4,23 @@
     <div><h1>جلسات الجرد</h1></div>
     <div class="acts"><a class="btn" href="/Sessions/Export?@Ui.FilterQuery(Context.Request, "search").TrimStart('&')" title="تحميل ملف Excel حسب الفلتر الحالي">@Ui.Icon("export", 16) تصدير Excel</a>@if (me.CanStartSession) { <button class="btn p" data-modal="#start-m">@Ui.Icon("plus", 16) بدء جلسة جرد جديدة</button> }</div>
 </div>
-@if (ViewBag.Active is string active)
+@if (ViewBag.Active is List<string> { Count: > 0 } active)
 {
     <div class="card" role="status" style="padding:14px 18px;margin-bottom:16px;border-inline-start:4px solid var(--warn, #d97706)">
-        <b>توجد جلسة جرد مفتوحة: «@active»</b>
-        <div class="muted">لا يمكن فتح جلسة جديدة (سنوية أو شهرية) قبل إنهاء هذه الجلسة. مدير الحسابات وحده يفتح الجلسة ويغلقها.</div>
+        <b>توجد جلسة جرد مفتوحة: @string.Join("، ", active.Select(a => "«" + a + "»"))</b>
+        <div class="muted">تقدر تفتح جلسة لفرع أو مخزن ثاني بنفس الوقت، بس ما تقدر تفتح جلسة تشمل نفس الفرع أو المخزن قبل إنهاء الجلسة المفتوحة. مدير الحسابات وحده يفتح الجلسة ويغلقها.</div>
     </div>
 }
+@{ var scopeOpts = (SessionScopeOptions)ViewBag.Scope; }
 <div class="card" style="overflow:hidden">
     @if (Model.Items.Count == 0) { @await Html.PartialAsync("_Empty", new EmptyVm("لا توجد بيانات", "ابدأ أول جلسة جرد برفع ملف Excel للقطع والمركبات.", "session")) }
     else {
     <div class="hscroll"><table>
-        <thead><tr><th>الرقم</th><th>الجلسة</th><th>النوع</th><th>الحالة</th><th>بواسطة</th><th>تاريخ البدء</th><th>تاريخ الإنهاء</th><th>الملف</th><th>الإجراءات</th></tr></thead>
+        <thead><tr><th>الرقم</th><th>الجلسة</th><th>النوع</th><th>الفرع / المخزن</th><th>الحالة</th><th>بواسطة</th><th>تاريخ البدء</th><th>تاريخ الإنهاء</th><th>الملف</th><th>الإجراءات</th></tr></thead>
         <tbody>
         @foreach (var x in Model.Items) {
             var live = x.Status == SessionStatus.InProgress;
-            <tr><td><span class="idx">@Ui.Idx(x.Id)</span></td><td><b>@(string.IsNullOrEmpty(x.Name) ? x.Year.ToString() : x.Name)</b></td><td>@Ui.Badge(Labels.SessionKindLabel(x.Kind), x.Kind == SessionKind.Monthly ? "in" : "mu")</td><td>@Ui.Session(x.Status)</td><td>@x.StartedBy</td><td>@Ui.Day(x.StartedAt)</td><td>@Ui.Day(x.EndedAt)</td>
+            <tr><td><span class="idx">@Ui.Idx(x.Id)</span></td><td><b>@(string.IsNullOrEmpty(x.Name) ? x.Year.ToString() : x.Name)</b></td><td>@Ui.Badge(Labels.SessionKindLabel(x.Kind), x.Kind == SessionKind.Monthly ? "in" : "mu")</td><td>@Labels.SessionScopeLabel(x.BranchName, x.WarehouseName)</td><td>@Ui.Session(x.Status)</td><td>@x.StartedBy</td><td>@Ui.Day(x.StartedAt)</td><td>@Ui.Day(x.EndedAt)</td>
                 <td><span class="chip">@Ui.Icon("sheet", 14) <span class="mono">@x.FileName</span></span></td>
                 <td><div class="ra">
                     <a class="btn sm g" href="/Sessions/File/@x.Id" title="عرض الملف" aria-label="عرض الملف">@Ui.Icon("file", 16)</a>
@@ -58,7 +59,26 @@
                 @for (var m = 1; m <= 12; m++) { <option value="@m" selected="@(m == now.Month)">@m - @Labels.MonthName(m)</option> }
             </select></div>
         </div>
-        <p class="hint">جرد سنوي واحد لكل سنة، وجرد شهري واحد لكل شهر، بما فيها الجلسات المكتملة. الجرد الشهري يشتغل مثل السنوي: قطع الغيار والسيارات، والفروقات تروح للحسابات. جلسة وحدة مفتوحة بنفس الوقت، فلازم تنهي أي جلسة مفتوحة أولاً. السنة والشهر يؤخذون من هذا الفورم، مو من ملف Excel.</p>
+        <label class="lbl" for="session-branch">الفرع</label>
+        <div class="field"><select id="session-branch" name="branchId" onchange="sessionScopeSync()">
+            <option value="">كل الفروع</option>
+            @foreach (var b in scopeOpts.Branches) { <option value="@b.Id">@b.Name</option> }
+        </select></div>
+        <label class="lbl" for="session-warehouse">المخزن</label>
+        <div class="field"><select id="session-warehouse" name="warehouseId">
+            <option value="">كل مخازن الفرع</option>
+            @foreach (var w in scopeOpts.Warehouses) { <option value="@w.Id" data-branch="@w.BranchId" hidden disabled>@w.Name</option> }
+        </select></div>
+        <script>
+            function sessionScopeSync() {
+                var b = document.getElementById('session-branch').value, w = document.getElementById('session-warehouse');
+                w.value = '';
+                Array.prototype.forEach.call(w.options, function (o) { if (!o.value) return; var ok = o.dataset.branch === b; o.hidden = !ok; o.disabled = !ok; });
+                w.disabled = !b;
+            }
+            sessionScopeSync();
+        </script>
+        <p class="hint">جرد سنوي واحد لكل سنة، وجرد شهري واحد لكل شهر، لكل فرع ومخزن (بما فيها الجلسات المكتملة). اختر الفرع والمخزن حتى تكون الجلسة لهم فقط، ويشتغل موظفو ذاك الفرع أو المخزن عليها، وتقدر تفتح جلسات لفروع أو مخازن مختلفة بنفس الوقت. «كل الفروع» جلسة وحدة لكل الشركة، ولازم تنهي أي جلسة مفتوحة قبلها. الملف يؤخذ منه صفوف الفرع أو المخزن المختار فقط. السنة والشهر يؤخذون من هذا الفورم، مو من ملف Excel.</p>
         <label class="drop">
             <input name="file" type="file" accept=".xlsx,.xls" multiple />
             @Ui.Icon("upload", 28)

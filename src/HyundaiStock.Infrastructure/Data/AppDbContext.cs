@@ -90,10 +90,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         {
             e.Property(x => x.FileName).HasMaxLength(260);
             e.Property(x => x.StoredFileName).HasMaxLength(260);
-            e.Property(x => x.Name).HasMaxLength(60);
+            e.Property(x => x.Name).HasMaxLength(200);
             e.HasIndex(x => new { x.Year, x.Kind, x.Month });
-            // At most one session in progress (Status 0), whoever opens it and however fast.
-            e.HasIndex(x => x.Status).IsUnique().HasFilter("[Status] = 0");
+            // One session in progress (Status 0) per branch and warehouse, whoever opens it and however fast. SQL Server treats NULLs as equal in a unique index,
+            // so the whole-company session (no branch) and a whole-branch session (no warehouse) are single too. Overlaps between scopes are checked by SessionService.
+            e.HasIndex(x => new { x.Status, x.BranchId, x.WarehouseId }).IsUnique().HasFilter("[Status] = 0");
+            e.HasOne(x => x.Branch).WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Warehouse).WithMany().HasForeignKey(x => x.WarehouseId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.StartedByAdmin).WithMany().HasForeignKey(x => x.StartedByAdminId).OnDelete(DeleteBehavior.Restrict);
         });
         b.Entity<InventoryPart>(e =>

@@ -27,7 +27,7 @@ public sealed class VinFilter
 }
 public sealed record MissingVinRow(int Id, string Vin, string? VehicleType, int? ManufactureYear, string? WarehouseName, string? BranchName, string SessionName, DateTime CreatedAt);
 public sealed record VinReqRow(int Id, string CurrentVin, string NewVin, string Reason, string RequestedBy, string? ApprovedBy, RequestStatus Status, DateTime CreatedAt, DateTime? ApprovedAt);
-public sealed record SessionRow(int Id, int Year, SessionStatus Status, string StartedBy, DateTime StartedAt, DateTime? EndedAt, string FileName, int Parts, int Vins, string Name = "", SessionKind Kind = SessionKind.Annual, int? Month = null);
+public sealed record SessionRow(int Id, int Year, SessionStatus Status, string StartedBy, DateTime StartedAt, DateTime? EndedAt, string FileName, int Parts, int Vins, string Name = "", SessionKind Kind = SessionKind.Annual, int? Month = null, string? BranchName = null, string? WarehouseName = null);
 
 public sealed class PartDetails
 {
@@ -39,7 +39,25 @@ public sealed class PartDetails
 
 public sealed class SessionLookup(AppDbContext db)
 {
-    public Task<StocktakingSession?> CurrentAsync() => db.Sessions.AsNoTracking().Where(x => x.Status == SessionStatus.InProgress).OrderByDescending(x => x.StartedAt).FirstOrDefaultAsync();
+    /// <summary>The newest session in progress. Several can be open at once (one per branch or warehouse), so anything that knows a warehouse should use
+    /// <see cref="OpenForWarehouseAsync"/> or <see cref="OpenForWarehousesAsync"/> instead.</summary>
+    public Task<StocktakingSession?> CurrentAsync() => db.Sessions.AsNoTracking().Where(x => x.Status == SessionStatus.InProgress).OrderByDescending(x => x.StartedAt).ThenByDescending(x => x.Id).FirstOrDefaultAsync();
+    /// <summary>Every session in progress, newest first.</summary>
+    public Task<List<StocktakingSession>> OpenAsync() => db.Sessions.AsNoTracking().Where(x => x.Status == SessionStatus.InProgress).OrderByDescending(x => x.StartedAt).ThenByDescending(x => x.Id).ToListAsync();
+    /// <summary>The open session that counts this warehouse: a whole-company one, one for its branch, or one for the warehouse itself. Newest first when several apply.</summary>
+    public async Task<StocktakingSession?> OpenForWarehouseAsync(int warehouseId)
+    {
+        var branch = await db.Warehouses.AsNoTracking().Where(x => x.Id == warehouseId).Select(x => (int?)x.BranchId).FirstOrDefaultAsync();
+        return (await OpenAsync()).FirstOrDefault(s => SessionScope.Covers(s.BranchId, s.WarehouseId, warehouseId, branch));
+    }
+    /// <summary>The open sessions that count any of these warehouses, newest first. No warehouses means every open session (the caller then reports the missing warehouse itself).</summary>
+    public async Task<List<StocktakingSession>> OpenForWarehousesAsync(IReadOnlyCollection<int> warehouseIds)
+    {
+        var open = await OpenAsync();
+        if (warehouseIds.Count == 0) return open;
+        var branches = await db.Warehouses.AsNoTracking().Where(x => warehouseIds.Contains(x.Id)).Select(x => new { x.Id, x.BranchId }).ToListAsync();
+        return open.Where(s => branches.Any(w => SessionScope.Covers(s.BranchId, s.WarehouseId, w.Id, w.BranchId))).ToList();
+    }
     public Task<StocktakingSession?> LatestAsync() => db.Sessions.AsNoTracking().OrderBy(x => x.Status).ThenByDescending(x => x.StartedAt).ThenByDescending(x => x.Id).FirstOrDefaultAsync();
     /// <summary>Every session (annual and monthly), newest first, by its display name. Feeds the session filter on every page.</summary>
     public Task<List<NamedItem>> OptionsAsync() => db.Sessions.AsNoTracking().OrderByDescending(x => x.StartedAt).ThenByDescending(x => x.Id).Select(x => new NamedItem(x.Id, x.Name, null)).ToListAsync();

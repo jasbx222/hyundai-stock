@@ -795,3 +795,47 @@ GO
 COMMIT;
 GO
 
+BEGIN TRANSACTION;
+GO
+
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_Sessions_Status' AND object_id = OBJECT_ID(N'[Sessions]')) DROP INDEX [IX_Sessions_Status] ON [Sessions]
+GO
+
+DECLARE @var1 sysname;
+SELECT @var1 = [d].[name]
+FROM [sys].[default_constraints] [d]
+INNER JOIN [sys].[columns] [c] ON [d].[parent_column_id] = [c].[column_id] AND [d].[parent_object_id] = [c].[object_id]
+WHERE ([d].[parent_object_id] = OBJECT_ID(N'[Sessions]') AND [c].[name] = N'Name');
+IF @var1 IS NOT NULL EXEC(N'ALTER TABLE [Sessions] DROP CONSTRAINT [' + @var1 + '];');
+ALTER TABLE [Sessions] ALTER COLUMN [Name] nvarchar(200) NOT NULL;
+GO
+
+ALTER TABLE [Sessions] ADD [BranchId] int NULL;
+GO
+
+ALTER TABLE [Sessions] ADD [WarehouseId] int NULL;
+GO
+
+CREATE INDEX [IX_Sessions_BranchId] ON [Sessions] ([BranchId]);
+GO
+
+CREATE INDEX [IX_Sessions_WarehouseId] ON [Sessions] ([WarehouseId]);
+GO
+
+ALTER TABLE [Sessions] ADD CONSTRAINT [FK_Sessions_Branches_BranchId] FOREIGN KEY ([BranchId]) REFERENCES [Branches] ([Id]) ON DELETE NO ACTION;
+GO
+
+ALTER TABLE [Sessions] ADD CONSTRAINT [FK_Sessions_Warehouses_WarehouseId] FOREIGN KEY ([WarehouseId]) REFERENCES [Warehouses] ([Id]) ON DELETE NO ACTION;
+GO
+
+IF (SELECT COUNT(*) FROM Sessions WHERE [Status] = 0) <= 1
+    EXEC(N'CREATE UNIQUE INDEX [IX_Sessions_Status_BranchId_WarehouseId] ON [Sessions] ([Status], [BranchId], [WarehouseId]) WHERE [Status] = 0')
+GO
+
+INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+VALUES (N'20261220062410_SessionBranchWarehouse', N'8.0.11');
+GO
+
+COMMIT;
+GO
+

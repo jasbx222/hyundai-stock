@@ -170,9 +170,19 @@ public static class SqliteSchema
         await Column(conn, db, "Sessions", "Name", "Name TEXT NOT NULL DEFAULT ''");
         await Sql(db, "UPDATE Sessions SET Name = 'جرد سنوي ' || Year WHERE Name = '' AND Kind = 0");
         await Sql(db, "CREATE INDEX IF NOT EXISTS IX_Sessions_Year_Kind_Month ON Sessions (Year, Kind, Month)");
-        // One session in progress only. Skipped when an old dev database already holds several, so startup never fails.
-        if (await db.Sessions.CountAsync(x => x.Status == HyundaiStock.Domain.SessionStatus.InProgress) <= 1)
-            await Sql(db, "CREATE UNIQUE INDEX IF NOT EXISTS IX_Sessions_Status ON Sessions (Status) WHERE Status = 0");
+        // A session counts everything, one branch, or one warehouse. The old index allowed one open session in all; replace it with one per scope.
+        await Column(conn, db, "Sessions", "BranchId", "BranchId INTEGER NULL REFERENCES Branches (Id)");
+        await Column(conn, db, "Sessions", "WarehouseId", "WarehouseId INTEGER NULL REFERENCES Warehouses (Id)");
+        await Sql(db, "CREATE INDEX IF NOT EXISTS IX_Sessions_BranchId ON Sessions (BranchId)");
+        await Sql(db, "CREATE INDEX IF NOT EXISTS IX_Sessions_WarehouseId ON Sessions (WarehouseId)");
+        await Sql(db, "DROP INDEX IF EXISTS IX_Sessions_Status");
+        // SQLite treats NULLs as distinct in a unique index, so the scope columns are folded to 0 to keep one open session per scope, as SQL Server does.
+        // The index EnsureCreated builds from the model has the same name and plain columns: replace it.
+        await Sql(db, "DROP INDEX IF EXISTS IX_Sessions_Status_BranchId_WarehouseId");
+        // Skipped when an old dev database already holds two open sessions of the same scope, so startup never fails.
+        var open = await db.Sessions.Where(x => x.Status == HyundaiStock.Domain.SessionStatus.InProgress).Select(x => new { x.BranchId, x.WarehouseId }).ToListAsync();
+        if (open.Distinct().Count() == open.Count)
+            await Sql(db, "CREATE UNIQUE INDEX IF NOT EXISTS IX_Sessions_Status_BranchId_WarehouseId ON Sessions (Status, IFNULL(BranchId, 0), IFNULL(WarehouseId, 0)) WHERE Status = 0");
         if (!await Table(conn, "ShipmentBatches"))
         {
             await Sql(db, """

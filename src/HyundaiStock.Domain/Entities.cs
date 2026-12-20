@@ -125,6 +125,18 @@ public class AppUserWarehouse
 /// <summary>Annual count (one per year) or monthly count (one per month). Both work the same way: parts, vehicles and variances to accounts.</summary>
 public enum SessionKind { Annual = 0, Monthly = 1 }
 
+/// <summary>Which branch and warehouse a session counts. Null branch = everything, null warehouse = the whole branch.</summary>
+public static class SessionScope
+{
+    /// <summary>True when the session counts this warehouse (of this branch).</summary>
+    public static bool Covers(int? sessionBranchId, int? sessionWarehouseId, int warehouseId, int? warehouseBranchId) =>
+        sessionBranchId == null || (sessionBranchId == warehouseBranchId && (sessionWarehouseId == null || sessionWarehouseId == warehouseId));
+
+    /// <summary>True when two sessions would count some of the same stock, so they may not be open at the same time.</summary>
+    public static bool Overlaps(int? branchA, int? warehouseA, int? branchB, int? warehouseB) =>
+        branchA == null || branchB == null || (branchA == branchB && (warehouseA == null || warehouseB == null || warehouseA == warehouseB));
+}
+
 public class StocktakingSession : Entity
 {
     public int Year { get; set; }
@@ -133,6 +145,12 @@ public class StocktakingSession : Entity
     public int? Month { get; set; }
     /// <summary>Shown everywhere a session is named: «جرد سنوي 2026» or «جرد شباط 2026». Set when the session starts.</summary>
     public string Name { get; set; } = "";
+    /// <summary>Branch this session counts. Null = every branch (the whole company). A warehouse session always carries its branch too.</summary>
+    public int? BranchId { get; set; }
+    public Branch? Branch { get; set; }
+    /// <summary>Warehouse this session counts. Null = every warehouse of <see cref="BranchId"/> (or of all branches when that is null too).</summary>
+    public int? WarehouseId { get; set; }
+    public Warehouse? Warehouse { get; set; }
     public SessionStatus Status { get; set; } = SessionStatus.InProgress;
     public int StartedByAdminId { get; set; }
     public Admin? StartedByAdmin { get; set; }
@@ -471,6 +489,17 @@ public static class Labels
     /// <summary>Display name of a session: «جرد سنوي 2026» or «جرد شباط 2026».</summary>
     public static string SessionName(SessionKind kind, int year, int? month) =>
         kind == SessionKind.Monthly && month is int m ? $"جرد {MonthName(m)} {year}" : $"جرد سنوي {year}";
+    /// <summary>Same name with the scope appended when the session counts one branch or warehouse: «جرد شباط 2026 - فرع النجف - مخزن 1».</summary>
+    public static string SessionName(SessionKind kind, int year, int? month, string? branchName, string? warehouseName)
+    {
+        var name = SessionName(kind, year, month);
+        if (!string.IsNullOrWhiteSpace(branchName)) name += " - " + branchName.Trim();
+        if (!string.IsNullOrWhiteSpace(warehouseName)) name += " - " + warehouseName.Trim();
+        return name;
+    }
+    /// <summary>Scope part of a session for lists: «كل الفروع», the branch, or branch and warehouse.</summary>
+    public static string SessionScopeLabel(string? branchName, string? warehouseName) =>
+        string.IsNullOrWhiteSpace(branchName) ? "كل الفروع" : string.IsNullOrWhiteSpace(warehouseName) ? branchName : $"{branchName} - {warehouseName}";
     /// <summary>ASCII code for file names: 2026 or 2026-02.</summary>
     public static string SessionCode(SessionKind kind, int year, int? month) =>
         kind == SessionKind.Monthly && month is int m ? $"{year}-{m:00}" : year.ToString();

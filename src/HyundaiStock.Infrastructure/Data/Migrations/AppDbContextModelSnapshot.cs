@@ -912,6 +912,9 @@ namespace HyundaiStock.Infrastructure.Data.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
@@ -934,8 +937,8 @@ namespace HyundaiStock.Infrastructure.Data.Migrations
 
                     b.Property<string>("Name")
                         .IsRequired()
-                        .HasMaxLength(60)
-                        .HasColumnType("nvarchar(60)");
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
 
                     b.Property<DateTime>("StartedAt")
                         .HasColumnType("datetime2");
@@ -951,14 +954,21 @@ namespace HyundaiStock.Infrastructure.Data.Migrations
                         .HasMaxLength(260)
                         .HasColumnType("nvarchar(260)");
 
+                    b.Property<int?>("WarehouseId")
+                        .HasColumnType("int");
+
                     b.Property<int>("Year")
                         .HasColumnType("int");
 
                     b.HasKey("Id");
 
+                    b.HasIndex("BranchId");
+
                     b.HasIndex("StartedByAdminId");
 
-                    b.HasIndex("Status")
+                    b.HasIndex("WarehouseId");
+
+                    b.HasIndex("Status", "BranchId", "WarehouseId")
                         .IsUnique()
                         .HasFilter("[Status] = 0");
 
@@ -1517,13 +1527,27 @@ namespace HyundaiStock.Infrastructure.Data.Migrations
 
             modelBuilder.Entity("HyundaiStock.Domain.StocktakingSession", b =>
                 {
+                    b.HasOne("HyundaiStock.Domain.Branch", "Branch")
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("HyundaiStock.Domain.Admin", "StartedByAdmin")
                         .WithMany()
                         .HasForeignKey("StartedByAdminId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("HyundaiStock.Domain.Warehouse", "Warehouse")
+                        .WithMany()
+                        .HasForeignKey("WarehouseId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Branch");
+
                     b.Navigation("StartedByAdmin");
+
+                    b.Navigation("Warehouse");
                 });
 
             modelBuilder.Entity("HyundaiStock.Domain.VinCorrectionRequest", b =>

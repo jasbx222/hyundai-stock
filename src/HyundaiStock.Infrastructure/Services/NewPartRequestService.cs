@@ -156,7 +156,7 @@ public sealed class NewPartRequestService(AppDbContext db, SessionLookup session
         if (Validators.GpsError(i.Latitude, i.Longitude) is string gps) return new(null, gps, 400);
         if (i.WarehouseId is not int wid || i.BranchId is not int bid) return new(null, "الفرع والمخزن مطلوبان", 400);
 
-        var session = await sessions.CurrentAsync();
+        var session = await sessions.OpenForWarehouseAsync(wid);
         if (session == null || session.Status != SessionStatus.InProgress) return new(null, ClosedMessage, 409);
         var wh = await db.Warehouses.AsNoTracking().FirstOrDefaultAsync(x => x.Id == wid);
         if (wh == null) return new(null, "المخزن غير موجود", 400);

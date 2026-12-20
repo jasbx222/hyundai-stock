@@ -17,6 +17,9 @@ public sealed class StorageOptions
     public long MaxUploadBytes { get; set; } = 20 * 1024 * 1024;
 }
 
+public sealed record WarehouseOption(int Id, string Name, int BranchId);
+public sealed record SessionScopeOptions(List<NamedItem> Branches, List<WarehouseOption> Warehouses);
+
 public sealed class ImportResult
 {
     public List<InventoryPart> Parts { get; } = new();
@@ -274,15 +277,33 @@ public sealed class SessionService(AppDbContext db, ExcelImportService importer,
     {
         var q = db.Sessions.AsNoTracking().AsQueryable();
         if (p.Term is string t) q = q.Where(x => x.Year.ToString().Contains(t) || x.Name.Contains(t) || x.FileName.Contains(t) || x.StartedByAdmin!.Name.Contains(t));
-        var rows = q.OrderByDescending(x => x.StartedAt).ThenByDescending(x => x.Id).Select(x => new SessionRow(x.Id, x.Year, x.Status, x.StartedByAdmin!.Name, x.StartedAt, x.EndedAt, x.FileName, x.Parts.Count(), x.ExpectedVins.Count(), x.Name, x.Kind, x.Month));
+        var rows = q.OrderByDescending(x => x.StartedAt).ThenByDescending(x => x.Id).Select(x => new SessionRow(x.Id, x.Year, x.Status, x.StartedByAdmin!.Name, x.StartedAt, x.EndedAt, x.FileName, x.Parts.Count(), x.ExpectedVins.Count(), x.Name, x.Kind, x.Month, x.Branch != null ? x.Branch.Name : null, x.Warehouse != null ? x.Warehouse.Name : null));
         return Task.FromResult(Paging.Build(rows, p));
     }
 
-    /// <summary>The one session in progress, if any. Only one session may be open at a time, whoever asks.</summary>
+    /// <summary>Name of one session in progress, if any. Several can be open at once, one per branch or warehouse.</summary>
     public Task<string?> ActiveNameAsync() => db.Sessions.AsNoTracking().Where(x => x.Status == SessionStatus.InProgress)
         .OrderByDescending(x => x.StartedAt).Select(x => x.Name != "" ? x.Name : "جلسة جرد " + x.Year).FirstOrDefaultAsync();
 
-    public static string ActiveMessage(string name) => $"لا يمكن فتح جلسة جديدة: توجد جلسة جرد مفتوحة حاليًا («{name}»). أنهِها أولاً ثم افتح الجلسة الجديدة.";
+    /// <summary>Names of every session in progress, newest first.</summary>
+    public Task<List<string>> ActiveNamesAsync() => db.Sessions.AsNoTracking().Where(x => x.Status == SessionStatus.InProgress)
+        .OrderByDescending(x => x.StartedAt).ThenByDescending(x => x.Id).Select(x => x.Name != "" ? x.Name : "جلسة جرد " + x.Year).ToListAsync();
+
+    public static string ActiveMessage(string name) => $"لا يمكن فتح جلسة جديدة: توجد جلسة جرد مفتوحة حاليًا («{name}») تشمل نفس الفرع أو المخزن. أنهِها أولاً ثم افتح الجلسة الجديدة، أو اختر فرعًا أو مخزنًا آخر.";
+
+    /// <summary>The open session whose branch or warehouse overlaps the one being opened, if any. A session for all branches overlaps every other.</summary>
+    private async Task<string?> OverlappingOpenAsync(int? branchId, int? warehouseId)
+    {
+        var open = await db.Sessions.AsNoTracking().Where(x => x.Status == SessionStatus.InProgress)
+            .Select(x => new { x.Name, x.Year, x.BranchId, x.WarehouseId }).ToListAsync();
+        var hit = open.FirstOrDefault(x => SessionScope.Overlaps(x.BranchId, x.WarehouseId, branchId, warehouseId));
+        return hit == null ? null : hit.Name != "" ? hit.Name : "جلسة جرد " + hit.Year;
+    }
+
+    /// <summary>Branches and warehouses for the start form (the warehouse list carries its branch id).</summary>
+    public async Task<SessionScopeOptions> ScopeOptionsAsync() => new(
+        await db.Branches.AsNoTracking().OrderBy(x => x.Name).Select(x => new NamedItem(x.Id, x.Name, null)).ToListAsync(),
+        await db.Warehouses.AsNoTracking().OrderBy(x => x.Name).Select(x => new WarehouseOption(x.Id, x.Name, x.BranchId)).ToListAsync());
 
     private static bool IsActiveSessionViolation(Exception ex)
     {
@@ -298,8 +319,10 @@ public sealed class SessionService(AppDbContext db, ExcelImportService importer,
         => StartAsync(SessionKind.Annual, year, null, files, s);
 
     /// <summary>Starts an annual or monthly session from one or more files (our template, or the system's raw reports as exported).
-    /// One annual session per year and one monthly session per month, and only one session in progress at a time.</summary>
-    public async Task<OpResult> StartAsync(SessionKind kind, int year, int? month, IReadOnlyList<(Stream file, string fileName, long length)> files, AdminScope s)
+    /// One annual session per year and one monthly session per month for each branch and warehouse (none chosen = the whole company).
+    /// Sessions of different branches or warehouses can be open together; two sessions that would count the same stock cannot.
+    /// A session for a branch or warehouse keeps only the file rows of that branch or warehouse.</summary>
+    public async Task<OpResult> StartAsync(SessionKind kind, int year, int? month, IReadOnlyList<(Stream file, string fileName, long length)> files, AdminScope s, int? branchId = null, int? warehouseId = null)
     {
         if (!s.CanStartSession) return OpResult.Fail("فتح جلسة الجرد لمدير الحسابات فقط");
         if (!Enum.IsDefined(kind)) return OpResult.Fail("نوع الجرد غير صالح");
@@ -314,12 +337,25 @@ public sealed class SessionService(AppDbContext db, ExcelImportService importer,
             if (length <= 0) return OpResult.Fail($"{fileName}: الملف فارغ");
         }
         if (files.Sum(x => x.length) > opt.Value.MaxUploadBytes) return OpResult.Fail("حجم الملفات أكبر من المسموح");
-        if (await ActiveNameAsync() is string active) return OpResult.Fail(ActiveMessage(active));
-        var name = Labels.SessionName(kind, year, month);
-        var existing = await db.Sessions.AsNoTracking().FirstOrDefaultAsync(x => x.Year == year && x.Kind == kind && x.Month == month);
+        string? branchName = null, warehouseName = null;
+        if (warehouseId is int wid)
+        {
+            var wh = await db.Warehouses.AsNoTracking().Where(x => x.Id == wid).Select(x => new { x.Name, x.BranchId, BranchName = x.Branch!.Name }).FirstOrDefaultAsync();
+            if (wh == null) return OpResult.Fail("المخزن غير موجود");
+            if (branchId is int pickedBranch && pickedBranch != wh.BranchId) return OpResult.Fail("المخزن لا يتبع الفرع المحدد");
+            branchId = wh.BranchId; branchName = wh.BranchName; warehouseName = wh.Name;
+        }
+        else if (branchId is int bid)
+        {
+            branchName = await db.Branches.AsNoTracking().Where(x => x.Id == bid).Select(x => x.Name).FirstOrDefaultAsync();
+            if (branchName == null) return OpResult.Fail("الفرع غير موجود");
+        }
+        if (await OverlappingOpenAsync(branchId, warehouseId) is string active) return OpResult.Fail(ActiveMessage(active));
+        var name = Labels.SessionName(kind, year, month, branchName, warehouseName);
+        var existing = await db.Sessions.AsNoTracking().FirstOrDefaultAsync(x => x.Year == year && x.Kind == kind && x.Month == month && x.BranchId == branchId && x.WarehouseId == warehouseId);
         if (existing != null) return OpResult.Fail(kind == SessionKind.Monthly
-            ? $"توجد جلسة «{name}» ({Labels.Session(existing.Status)}). لا يمكن إنشاء أكثر من جرد للشهر نفسه حتى لو كان مكتملًا"
-            : $"توجد جلسة جرد لسنة {year} ({Labels.Session(existing.Status)}). لا يمكن إنشاء أكثر من جلسة للسنة نفسها حتى لو كانت مكتملة");
+            ? $"توجد جلسة «{name}» ({Labels.Session(existing.Status)}). لا يمكن إنشاء أكثر من جرد للشهر نفسه لنفس الفرع والمخزن حتى لو كان مكتملًا"
+            : $"توجد جلسة «{name}» ({Labels.Session(existing.Status)}). لا يمكن إنشاء أكثر من جلسة للسنة نفسها لنفس الفرع والمخزن حتى لو كانت مكتملة");
 
         var buffers = new List<(string name, byte[] data)>();
         foreach (var (file, fileName, _) in files)
@@ -332,6 +368,8 @@ public sealed class SessionService(AppDbContext db, ExcelImportService importer,
         var brs = await db.Branches.AsNoTracking().ToListAsync();
         var res = importer.Read(buffers.Select(b => (files.Count > 1 ? b.name : "", (Stream)new MemoryStream(b.data))).ToList(), whs, brs);
         if (res.Errors.Count > 0) return OpResult.Fail(string.Join("\n", res.Errors.Take(15)) + (res.Errors.Count > 15 ? $"\n… و{res.Errors.Count - 15} أخطاء أخرى" : ""));
+        if (branchId != null && !KeepScope(res, branchId.Value, warehouseId))
+            return OpResult.Fail($"الملف لا يحتوي بيانات لـ {Labels.SessionScopeLabel(branchName, warehouseName)}. ارفع ملف هذا الفرع أو المخزن");
 
         string stored, shownName;
         if (buffers.Count == 1)
@@ -357,7 +395,7 @@ public sealed class SessionService(AppDbContext db, ExcelImportService importer,
             }
             shownName = $"session-{Labels.SessionCode(kind, year, month)}-files.zip";
         }
-        var session = new StocktakingSession { Year = year, Kind = kind, Month = month, Name = name, StartedByAdminId = s.Id, StartedAt = DateTime.UtcNow, FileName = shownName.Length > 260 ? shownName[..260] : shownName, StoredFileName = stored };
+        var session = new StocktakingSession { Year = year, Kind = kind, Month = month, Name = name, BranchId = branchId, WarehouseId = warehouseId, StartedByAdminId = s.Id, StartedAt = DateTime.UtcNow, FileName = shownName.Length > 260 ? shownName[..260] : shownName, StoredFileName = stored };
         // Fast path for ~16k rows: save the session, then bulk-add rows with change tracking off, all in one transaction
         // (wrapped in the execution strategy so SQL Server retry-on-failure works with a user transaction).
         var prevDetect = db.ChangeTracker.AutoDetectChangesEnabled;
@@ -396,7 +434,7 @@ public sealed class SessionService(AppDbContext db, ExcelImportService importer,
             // Another session was opened between the check above and the insert. The database allows one open session only.
             db.ChangeTracker.Clear();
             try { File.Delete(Path.Combine(Dir, stored)); } catch { /* the orphan file is harmless */ }
-            return OpResult.Fail(ActiveMessage(await ActiveNameAsync() ?? "جلسة جرد"));
+            return OpResult.Fail(ActiveMessage(await OverlappingOpenAsync(branchId, warehouseId) ?? "جلسة جرد"));
         }
         finally { db.ChangeTracker.AutoDetectChangesEnabled = prevDetect; }
         if (notify != null)
@@ -405,6 +443,20 @@ public sealed class SessionService(AppDbContext db, ExcelImportService importer,
             catch { /* a missed notification does not undo the session */ }
         }
         return OpResult.Success(session.Id);
+    }
+
+    /// <summary>Keeps only the rows of the session's branch (and warehouse). A row of a branch with no warehouse is placed in the session warehouse.
+    /// Returns false when nothing is left.</summary>
+    private static bool KeepScope(ImportResult res, int branchId, int? warehouseId)
+    {
+        res.Parts.RemoveAll(p => p.BranchId != branchId || (warehouseId != null && p.WarehouseId != null && p.WarehouseId != warehouseId));
+        res.Vins.RemoveAll(v => v.BranchId != branchId || (warehouseId != null && v.WarehouseId != null && v.WarehouseId != warehouseId));
+        if (warehouseId != null)
+        {
+            foreach (var p in res.Parts) p.WarehouseId = warehouseId;
+            foreach (var v in res.Vins) v.WarehouseId = warehouseId;
+        }
+        return res.Parts.Count > 0 || res.Vins.Count > 0;
     }
 
     public async Task<OpResult> EndAsync(int id, AdminScope s)

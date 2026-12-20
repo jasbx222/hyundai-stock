@@ -30,6 +30,10 @@ public sealed class StockNotifier(AppDbContext db, ILogger<StockNotifier> log, I
         var warehouses = await db.InventoryParts.AsNoTracking().Where(x => x.SessionId == sessionId && x.WarehouseId != null).Select(x => x.WarehouseId!.Value)
             .Union(db.ExpectedVins.AsNoTracking().Where(x => x.SessionId == sessionId && x.WarehouseId != null).Select(x => x.WarehouseId!.Value))
             .Distinct().ToListAsync();
+        // A session for one branch or warehouse reaches everyone assigned to that scope, even when its rows name no warehouse.
+        var scope = await db.Sessions.AsNoTracking().Where(x => x.Id == sessionId).Select(x => new { x.BranchId, x.WarehouseId }).FirstOrDefaultAsync();
+        if (scope?.BranchId != null)
+            warehouses = warehouses.Union(await db.Warehouses.AsNoTracking().Where(x => x.BranchId == scope.BranchId && (scope.WarehouseId == null || x.Id == scope.WarehouseId)).Select(x => x.Id).ToListAsync()).Distinct().ToList();
         var users = await db.AppUserWarehouses.AsNoTracking().Where(x => warehouses.Contains(x.WarehouseId) && x.AppUser!.IsActive).Select(x => x.AppUserId).Distinct().ToListAsync();
         await SendAsync(users, "جلسة جرد جديدة", "بدأت جلسة جرد ضمن مخازنك", "session", sessionId);
     });

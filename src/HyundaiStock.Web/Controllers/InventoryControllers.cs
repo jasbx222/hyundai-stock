@@ -132,14 +132,15 @@ public sealed class SessionsController(SessionService svc, ListExports xl) : Das
 {
     public async Task<IActionResult> Index(string? search, int page = 1)
     {
-        ViewBag.Active = await svc.ActiveNameAsync();
+        ViewBag.Active = await svc.ActiveNamesAsync();
+        ViewBag.Scope = await svc.ScopeOptionsAsync();
         return View(await svc.ListAsync(new PageQuery(page, 10, search)));
     }
     public async Task<IActionResult> Export(string? search) => Excel(await xl.SessionsAsync(search));
 
     [HttpPost, Roles(AdminRole.AccountsManager)]
     [RequestSizeLimit(25 * 1024 * 1024)]
-    public async Task<IActionResult> Start(int? year, List<IFormFile>? file, SessionKind kind = SessionKind.Annual, int? month = null)
+    public async Task<IActionResult> Start(int? year, List<IFormFile>? file, SessionKind kind = SessionKind.Annual, int? month = null, int? branchId = null, int? warehouseId = null)
     {
         if (!ModelState.IsValid) return Done(OpResult.Fail("السنة غير صالحة، أدخل سنة بين 2000 و2100"), "");
         var picked = (file ?? new()).Where(f => f.Length > 0).ToList();
@@ -148,7 +149,7 @@ public sealed class SessionsController(SessionService svc, ListExports xl) : Das
         try
         {
             var input = picked.Select((f, i) => (streams[i], f.FileName, f.Length)).ToList();
-            return Done(await svc.StartAsync(kind, year ?? Ui.Local(DateTime.UtcNow).Year, month, input, Scope), "تم بدء جلسة الجرد");
+            return Done(await svc.StartAsync(kind, year ?? Ui.Local(DateTime.UtcNow).Year, month, input, Scope, branchId, warehouseId), "تم بدء جلسة الجرد");
         }
         finally { foreach (var st in streams) await st.DisposeAsync(); }
     }

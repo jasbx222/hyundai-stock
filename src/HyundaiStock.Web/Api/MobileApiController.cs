@@ -60,11 +60,11 @@ public sealed class MobileApiController(MobileService svc, NewPartRequestService
     [HttpGet("me")]
     public async Task<IActionResult> Me() => Ok(ApiResponse.Ok(await svc.ProfileAsync(UserId)));
 
-    /// <summary>جلسة الجرد الحالية (قيد التنفيذ)، أو null.</summary>
+    /// <summary>جلسة الجرد الحالية (قيد التنفيذ) لمخازن المستخدم، أو null. قد تكون أكثر من جلسة مفتوحة (جلسة لكل فرع أو مخزن)، وتُرجع الأحدث.</summary>
     [HttpGet("sessions/current")]
     public async Task<IActionResult> CurrentSession()
     {
-        var s = await svc.CurrentSessionAsync();
+        var s = await svc.CurrentSessionAsync(UserId);
         return Ok(ApiResponse.Ok(s, s == null ? "لا توجد جلسة جرد قيد التنفيذ" : null));
     }
 
