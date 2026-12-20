@@ -59,26 +59,28 @@
                 @for (var m = 1; m <= 12; m++) { <option value="@m" selected="@(m == now.Month)">@m - @Labels.MonthName(m)</option> }
             </select></div>
         </div>
-        <label class="lbl" for="session-branch">الفرع</label>
-        <div class="field"><select id="session-branch" name="branchId" onchange="sessionScopeSync()">
-            <option value="">كل الفروع</option>
-            @foreach (var b in scopeOpts.Branches) { <option value="@b.Id">@b.Name</option> }
-        </select></div>
+        <span class="lbl" id="session-branch-lbl">الفروع</span>
+        <div class="field" role="group" aria-labelledby="session-branch-lbl" style="display:flex;flex-wrap:wrap;gap:6px 18px;padding:8px 4px">
+            @foreach (var b in scopeOpts.Branches) { <label style="display:inline-flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" name="branchId" value="@b.Id" onchange="sessionScopeSync()" /> @b.Name</label> }
+        </div>
         <label class="lbl" for="session-warehouse">المخزن</label>
         <div class="field"><select id="session-warehouse" name="warehouseId">
             <option value="">كل مخازن الفرع</option>
             @foreach (var w in scopeOpts.Warehouses) { <option value="@w.Id" data-branch="@w.BranchId" hidden disabled>@w.Name</option> }
         </select></div>
         <script>
+            // The warehouse list follows the branch, and only when exactly one branch is ticked (a warehouse belongs to one branch).
             function sessionScopeSync() {
-                var b = document.getElementById('session-branch').value, w = document.getElementById('session-warehouse');
-                w.value = '';
+                var ticked = Array.prototype.filter.call(document.querySelectorAll('input[name=branchId]'), function (c) { return c.checked; });
+                var b = ticked.length === 1 ? ticked[0].value : '', w = document.getElementById('session-warehouse');
+                if (w.dataset.branch !== b) w.value = '';
+                w.dataset.branch = b;
                 Array.prototype.forEach.call(w.options, function (o) { if (!o.value) return; var ok = o.dataset.branch === b; o.hidden = !ok; o.disabled = !ok; });
                 w.disabled = !b;
             }
             sessionScopeSync();
         </script>
-        <p class="hint">جرد سنوي واحد لكل سنة، وجرد شهري واحد لكل شهر، لكل فرع ومخزن (بما فيها الجلسات المكتملة). اختر الفرع والمخزن حتى تكون الجلسة لهم فقط، ويشتغل موظفو ذاك الفرع أو المخزن عليها، وتقدر تفتح جلسات لفروع أو مخازن مختلفة بنفس الوقت. «كل الفروع» جلسة وحدة لكل الشركة، ولازم تنهي أي جلسة مفتوحة قبلها. الملف يؤخذ منه صفوف الفرع أو المخزن المختار فقط. السنة والشهر يؤخذون من هذا الفورم، مو من ملف Excel.</p>
+        <p class="hint">جرد سنوي واحد لكل سنة، وجرد شهري واحد لكل شهر، لكل فرع ومخزن (بما فيها الجلسات المكتملة). علّم فرعاً واحداً حتى تكون الجلسة له (أو لمخزن منه)، وكل صفوف الملف تنحسب لهذا الفرع ويُهمل عمود BranchNo. بالملف. علّم أكثر من فرع حتى تنفتح جلسة منفصلة لكل فرع من نفس الملف، وهنا تنوزع الصفوف حسب BranchNo. أو Branch بالملف، فلازم تكون مسجّلة بصفحة الفروع، والفروع غير المعلّمة تُترك. بدون تعليم أي فرع تكون جلسة وحدة لكل الشركة، ولازم تنهي أي جلسة مفتوحة قبلها. تكدر تشغّل جلسات لفروع أو مخازن مختلفة بنفس الوقت. السنة والشهر يؤخذون من هذا الفورم، مو من ملف Excel.</p>
         <label class="drop">
             <input name="file" type="file" accept=".xlsx,.xls" multiple />
             @Ui.Icon("upload", 28)

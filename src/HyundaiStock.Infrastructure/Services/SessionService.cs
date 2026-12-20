@@ -141,7 +141,9 @@ public sealed class ExcelImportService
         => Read(new[] { ("", stream) }, warehouses, branches);
 
     /// <summary>Reads one or more workbooks into one session (e.g. a parts report per branch plus the vehicles report).</summary>
-    public ImportResult Read(IEnumerable<(string fileName, Stream stream)> files, IReadOnlyList<Warehouse> warehouses, IReadOnlyList<Branch> branches)
+    /// <param name="only">When set, the file belongs to this branch: every row is placed in it and the BranchNo. / Branch columns and the report title are ignored,
+    /// so a file whose branch numbers do not match the system still imports. Null = each row names its own branch.</param>
+    public ImportResult Read(IEnumerable<(string fileName, Stream stream)> files, IReadOnlyList<Warehouse> warehouses, IReadOnlyList<Branch> branches, Branch? only = null)
     {
         var res = new ImportResult();
         var brByNo = branches.Where(x => x.Number != null).ToDictionary(x => x.Number!.Value);
@@ -188,6 +190,7 @@ public sealed class ExcelImportService
                             if (!TryInt(row[cWh], out var wn)) { res.Errors.Add($"{name} سطر {r + 1}: رقم المخزن غير صالح «{wt}»"); continue; }
                             if (!whByNo.TryGetValue(wn, out w)) { res.Errors.Add($"{name} سطر {r + 1}: المخزن رقم {wn} غير موجود في النظام"); continue; }
                         }
+                        else if (only != null) br = only;
                         else if (cBrName >= 0 && Text(row[cBrName]) is { Length: > 0 } bn) brByName.TryGetValue(BranchKey(bn), out br);
                         string type;
                         if (cModel >= 0 || cSpecs >= 0)
@@ -209,8 +212,8 @@ public sealed class ExcelImportService
                     int cDesc = Find(h, Desc), cQty = Find(h, Qty), cLoc = Find(h, Loc), cBr = Find(h, BranchNo), cBrName = Find(h, BranchName);
                     if (cQty < 0) { res.Errors.Add($"ورقة {name}: عمود الكمية («Quantity» أو «ك.الموجودة») مفقود"); continue; }
                     // Raw report: no BranchNo. column, the branch name is in the title block («الفرع فرع النجف»).
-                    Branch? sheetBranch = null;
-                    if (cBr < 0 && cBrName < 0)
+                    Branch? sheetBranch = only;
+                    if (only == null && cBr < 0 && cBrName < 0)
                     {
                         string? title = null;
                         for (int r = 0; r < hr && title == null; r++)
@@ -232,17 +235,17 @@ public sealed class ExcelImportService
                         if (Text(row[cQty]).Length > 0 && !TryInt(row[cQty], out q)) { res.Errors.Add($"{name} سطر {r + 1}: الكمية غير صالحة"); continue; }
                         if (q < 0) { res.Errors.Add($"{name} سطر {r + 1}: الكمية سالبة"); continue; }
                         var br = sheetBranch;
-                        if (cBr >= 0 && Text(row[cBr]).Length > 0)
+                        if (only == null && cBr >= 0 && Text(row[cBr]).Length > 0)
                         {
                             if (!TryInt(row[cBr], out var bn)) { res.Errors.Add($"{name} سطر {r + 1}: رقم الفرع (BranchNo.) غير صالح"); continue; }
-                            if (!brByNo.TryGetValue(bn, out br)) { res.Errors.Add($"{name} سطر {r + 1}: الفرع رقم {bn} غير موجود في النظام"); continue; }
+                            if (!brByNo.TryGetValue(bn, out br)) { res.Errors.Add($"{name} سطر {r + 1}: الفرع رقم {bn} غير موجود في النظام. سجّل رقمه بصفحة الفروع، أو اختر الفرع من نموذج بدء الجلسة"); continue; }
                         }
-                        if (cBrName >= 0 && Text(row[cBrName]) is { Length: > 0 } branchValue)
+                        if (only == null && cBrName >= 0 && Text(row[cBrName]) is { Length: > 0 } branchValue)
                         {
                             Branch? namedBranch;
                             if (TryInt(row[cBrName], out var bn)) brByNo.TryGetValue(bn, out namedBranch);
                             else brByName.TryGetValue(BranchKey(branchValue), out namedBranch);
-                            if (namedBranch == null) { res.Errors.Add($"{name} سطر {r + 1}: الفرع «{branchValue}» غير موجود في النظام، أضفه من صفحة الفروع أولاً"); continue; }
+                            if (namedBranch == null) { res.Errors.Add($"{name} سطر {r + 1}: الفرع «{branchValue}» غير موجود في النظام، أضفه من صفحة الفروع أولاً، أو اختر الفرع من نموذج بدء الجلسة"); continue; }
                             if (br != null && br.Id != namedBranch.Id) { res.Errors.Add($"{name} سطر {r + 1}: رقم الفرع لا يطابق اسم الفرع"); continue; }
                             br = namedBranch;
                         }
@@ -321,41 +324,60 @@ public sealed class SessionService(AppDbContext db, ExcelImportService importer,
     /// <summary>Starts an annual or monthly session from one or more files (our template, or the system's raw reports as exported).
     /// One annual session per year and one monthly session per month for each branch and warehouse (none chosen = the whole company).
     /// Sessions of different branches or warehouses can be open together; two sessions that would count the same stock cannot.
-    /// A session for a branch or warehouse keeps only the file rows of that branch or warehouse.</summary>
+    /// A session for one branch or warehouse takes every row of the file as that branch's. See <see cref="StartManyAsync"/> for several branches at once.</summary>
     public async Task<OpResult> StartAsync(SessionKind kind, int year, int? month, IReadOnlyList<(Stream file, string fileName, long length)> files, AdminScope s, int? branchId = null, int? warehouseId = null)
+        => (await StartManyAsync(kind, year, month, files, s, branchId is int b ? new[] { b } : Array.Empty<int>(), warehouseId)).Result;
+
+    private sealed record StartScope(int? BranchId, int? WarehouseId, string? BranchName, string? WarehouseName);
+
+    /// <summary>Starts one session per chosen branch from the same file(s). With one branch (or none) it is the plain start. With several, each row goes to the session
+    /// of the branch its BranchNo. / Branch column names, so the numbers must be registered; rows of branches that were not chosen are left out.
+    /// Every branch is checked first (open overlap, month already used, rows present) and nothing is created if any fails.
+    /// Count = sessions opened. A warehouse belongs to one branch, so it cannot be combined with several.</summary>
+    public async Task<(OpResult Result, int Count)> StartManyAsync(SessionKind kind, int year, int? month, IReadOnlyList<(Stream file, string fileName, long length)> files, AdminScope s, IReadOnlyList<int> branchIds, int? warehouseId = null)
     {
-        if (!s.CanStartSession) return OpResult.Fail("فتح جلسة الجرد لمدير الحسابات فقط");
-        if (!Enum.IsDefined(kind)) return OpResult.Fail("نوع الجرد غير صالح");
-        if (year < 2000 || year > 2100) return OpResult.Fail("السنة غير صالحة");
-        if (kind == SessionKind.Monthly && month is not (>= 1 and <= 12)) return OpResult.Fail("اختر شهر الجرد");
+        static (OpResult, int) Fail(string error) => (OpResult.Fail(error), 0);
+        if (!s.CanStartSession) return Fail("فتح جلسة الجرد لمدير الحسابات فقط");
+        if (!Enum.IsDefined(kind)) return Fail("نوع الجرد غير صالح");
+        if (year < 2000 || year > 2100) return Fail("السنة غير صالحة");
+        if (kind == SessionKind.Monthly && month is not (>= 1 and <= 12)) return Fail("اختر شهر الجرد");
         if (kind == SessionKind.Annual) month = null;
-        if (files.Count == 0) return OpResult.Fail("اختر ملف Excel");
+        if (files.Count == 0) return Fail("اختر ملف Excel");
         foreach (var (_, fileName, length) in files)
         {
             var e = Path.GetExtension(fileName).ToLowerInvariant();
-            if (e is not (".xlsx" or ".xls")) return OpResult.Fail($"{fileName}: يجب أن يكون الملف بصيغة .xlsx أو .xls");
-            if (length <= 0) return OpResult.Fail($"{fileName}: الملف فارغ");
+            if (e is not (".xlsx" or ".xls")) return Fail($"{fileName}: يجب أن يكون الملف بصيغة .xlsx أو .xls");
+            if (length <= 0) return Fail($"{fileName}: الملف فارغ");
         }
-        if (files.Sum(x => x.length) > opt.Value.MaxUploadBytes) return OpResult.Fail("حجم الملفات أكبر من المسموح");
-        string? branchName = null, warehouseName = null;
+        if (files.Sum(x => x.length) > opt.Value.MaxUploadBytes) return Fail("حجم الملفات أكبر من المسموح");
+        var picked = branchIds.Distinct().ToList();
+        if (warehouseId != null && picked.Count > 1) return Fail("المخزن يتبع فرعاً واحداً، اختر فرعاً واحداً مع المخزن");
+
+        var scopes = new List<StartScope>();
         if (warehouseId is int wid)
         {
             var wh = await db.Warehouses.AsNoTracking().Where(x => x.Id == wid).Select(x => new { x.Name, x.BranchId, BranchName = x.Branch!.Name }).FirstOrDefaultAsync();
-            if (wh == null) return OpResult.Fail("المخزن غير موجود");
-            if (branchId is int pickedBranch && pickedBranch != wh.BranchId) return OpResult.Fail("المخزن لا يتبع الفرع المحدد");
-            branchId = wh.BranchId; branchName = wh.BranchName; warehouseName = wh.Name;
+            if (wh == null) return Fail("المخزن غير موجود");
+            if (picked.Count == 1 && picked[0] != wh.BranchId) return Fail("المخزن لا يتبع الفرع المحدد");
+            scopes.Add(new(wh.BranchId, wid, wh.BranchName, wh.Name));
         }
-        else if (branchId is int bid)
+        else if (picked.Count == 0) scopes.Add(new(null, null, null, null));
+        else
+            foreach (var bid in picked)
+            {
+                var bn = await db.Branches.AsNoTracking().Where(x => x.Id == bid).Select(x => x.Name).FirstOrDefaultAsync();
+                if (bn == null) return Fail("الفرع غير موجود");
+                scopes.Add(new(bid, null, bn, null));
+            }
+        foreach (var sc in scopes)
         {
-            branchName = await db.Branches.AsNoTracking().Where(x => x.Id == bid).Select(x => x.Name).FirstOrDefaultAsync();
-            if (branchName == null) return OpResult.Fail("الفرع غير موجود");
+            if (await OverlappingOpenAsync(sc.BranchId, sc.WarehouseId) is string active) return Fail(ActiveMessage(active));
+            var scName = Labels.SessionName(kind, year, month, sc.BranchName, sc.WarehouseName);
+            var existing = await db.Sessions.AsNoTracking().FirstOrDefaultAsync(x => x.Year == year && x.Kind == kind && x.Month == month && x.BranchId == sc.BranchId && x.WarehouseId == sc.WarehouseId);
+            if (existing != null) return Fail(kind == SessionKind.Monthly
+                ? $"توجد جلسة «{scName}» ({Labels.Session(existing.Status)}). لا يمكن إنشاء أكثر من جرد للشهر نفسه لنفس الفرع والمخزن حتى لو كان مكتملًا"
+                : $"توجد جلسة «{scName}» ({Labels.Session(existing.Status)}). لا يمكن إنشاء أكثر من جلسة للسنة نفسها لنفس الفرع والمخزن حتى لو كانت مكتملة");
         }
-        if (await OverlappingOpenAsync(branchId, warehouseId) is string active) return OpResult.Fail(ActiveMessage(active));
-        var name = Labels.SessionName(kind, year, month, branchName, warehouseName);
-        var existing = await db.Sessions.AsNoTracking().FirstOrDefaultAsync(x => x.Year == year && x.Kind == kind && x.Month == month && x.BranchId == branchId && x.WarehouseId == warehouseId);
-        if (existing != null) return OpResult.Fail(kind == SessionKind.Monthly
-            ? $"توجد جلسة «{name}» ({Labels.Session(existing.Status)}). لا يمكن إنشاء أكثر من جرد للشهر نفسه لنفس الفرع والمخزن حتى لو كان مكتملًا"
-            : $"توجد جلسة «{name}» ({Labels.Session(existing.Status)}). لا يمكن إنشاء أكثر من جلسة للسنة نفسها لنفس الفرع والمخزن حتى لو كانت مكتملة");
 
         var buffers = new List<(string name, byte[] data)>();
         foreach (var (file, fileName, _) in files)
@@ -366,10 +388,28 @@ public sealed class SessionService(AppDbContext db, ExcelImportService importer,
         }
         var whs = await db.Warehouses.AsNoTracking().ToListAsync();
         var brs = await db.Branches.AsNoTracking().ToListAsync();
-        var res = importer.Read(buffers.Select(b => (files.Count > 1 ? b.name : "", (Stream)new MemoryStream(b.data))).ToList(), whs, brs);
-        if (res.Errors.Count > 0) return OpResult.Fail(string.Join("\n", res.Errors.Take(15)) + (res.Errors.Count > 15 ? $"\n… و{res.Errors.Count - 15} أخطاء أخرى" : ""));
-        if (branchId != null && !KeepScope(res, branchId.Value, warehouseId))
-            return OpResult.Fail($"الملف لا يحتوي بيانات لـ {Labels.SessionScopeLabel(branchName, warehouseName)}. ارفع ملف هذا الفرع أو المخزن");
+        // One branch: the whole file is that branch's, whatever its BranchNo. says. Several or none: each row names its own branch.
+        var only = scopes.Count == 1 && scopes[0].BranchId is int onlyId ? brs.FirstOrDefault(x => x.Id == onlyId) : null;
+        var res = importer.Read(buffers.Select(b => (files.Count > 1 ? b.name : "", (Stream)new MemoryStream(b.data))).ToList(), whs, brs, only);
+        if (res.Errors.Count > 0) return Fail(string.Join("\n", res.Errors.Take(15)) + (res.Errors.Count > 15 ? $"\n… و{res.Errors.Count - 15} أخطاء أخرى" : ""));
+
+        var work = new List<(StartScope Scope, List<InventoryPart> Parts, List<ExpectedVin> Vins)>();
+        if (scopes.Count == 1)
+        {
+            var sc = scopes[0];
+            if (sc.BranchId != null && !KeepScope(res, sc.BranchId.Value, sc.WarehouseId))
+                return Fail($"الملف لا يحتوي بيانات لـ {Labels.SessionScopeLabel(sc.BranchName, sc.WarehouseName)}. ارفع ملف هذا الفرع أو المخزن");
+            work.Add((sc, res.Parts, res.Vins));
+        }
+        else
+            foreach (var sc in scopes)
+            {
+                var parts = res.Parts.Where(p => p.BranchId == sc.BranchId).ToList();
+                var vins = res.Vins.Where(v => v.BranchId == sc.BranchId).ToList();
+                if (parts.Count == 0 && vins.Count == 0)
+                    return Fail($"الملف لا يحتوي صفوفاً لفرع «{sc.BranchName}». تأكد أن رقم الفرع (BranchNo.) أو اسمه بالملف يطابق الفرع المسجّل، أو احذف هذا الفرع من الاختيار");
+                work.Add((sc, parts, vins));
+            }
 
         string stored, shownName;
         if (buffers.Count == 1)
@@ -395,9 +435,38 @@ public sealed class SessionService(AppDbContext db, ExcelImportService importer,
             }
             shownName = $"session-{Labels.SessionCode(kind, year, month)}-files.zip";
         }
-        var session = new StocktakingSession { Year = year, Kind = kind, Month = month, Name = name, BranchId = branchId, WarehouseId = warehouseId, StartedByAdminId = s.Id, StartedAt = DateTime.UtcNow, FileName = shownName.Length > 260 ? shownName[..260] : shownName, StoredFileName = stored };
-        // Fast path for ~16k rows: save the session, then bulk-add rows with change tracking off, all in one transaction
-        // (wrapped in the execution strategy so SQL Server retry-on-failure works with a user transaction).
+        // The sessions of several branches share the one stored file.
+        var created = new List<int>();
+        foreach (var (sc, parts, vins) in work)
+        {
+            var session = new StocktakingSession
+            {
+                Year = year, Kind = kind, Month = month, Name = Labels.SessionName(kind, year, month, sc.BranchName, sc.WarehouseName), BranchId = sc.BranchId, WarehouseId = sc.WarehouseId,
+                StartedByAdminId = s.Id, StartedAt = DateTime.UtcNow, FileName = shownName.Length > 260 ? shownName[..260] : shownName, StoredFileName = stored
+            };
+            try { await PersistAsync(session, parts, vins); }
+            catch (DbUpdateException ex) when (IsActiveSessionViolation(ex))
+            {
+                // Another session was opened between the check above and the insert. The database allows one open session per branch and warehouse.
+                db.ChangeTracker.Clear();
+                if (created.Count == 0) try { File.Delete(Path.Combine(Dir, stored)); } catch { /* the orphan file is harmless */ }
+                var message = ActiveMessage(await OverlappingOpenAsync(sc.BranchId, sc.WarehouseId) ?? "جلسة جرد");
+                return (OpResult.Fail(created.Count == 0 ? message : $"فُتحت {created.Count} جلسة قبل أن يتعذّر فتح «{session.Name}». {message}"), created.Count);
+            }
+            created.Add(session.Id);
+            if (notify != null)
+            {
+                try { await notify.SessionStartedAsync(session.Id); }
+                catch { /* a missed notification does not undo the session */ }
+            }
+        }
+        return (OpResult.Success(created[0]), created.Count);
+    }
+
+    /// <summary>Fast path for ~16k rows: save the session, then bulk-add rows with change tracking off, all in one transaction
+    /// (wrapped in the execution strategy so SQL Server retry-on-failure works with a user transaction).</summary>
+    private async Task PersistAsync(StocktakingSession session, List<InventoryPart> parts, List<ExpectedVin> vins)
+    {
         var prevDetect = db.ChangeTracker.AutoDetectChangesEnabled;
         var strategy = db.Database.CreateExecutionStrategy();
         try
@@ -412,14 +481,14 @@ public sealed class SessionService(AppDbContext db, ExcelImportService importer,
                 await db.SaveChangesAsync();
                 db.ChangeTracker.AutoDetectChangesEnabled = false;
                 var now = DateTime.UtcNow;
-                foreach (var chunk in res.Parts.Chunk(5000))
+                foreach (var chunk in parts.Chunk(5000))
                 {
                     foreach (var p in chunk) { p.Id = 0; p.SessionId = session.Id; p.CreatedAt = now; }
                     db.InventoryParts.AddRange(chunk);
                     await db.SaveChangesAsync();
                     db.ChangeTracker.Clear();
                 }
-                foreach (var chunk in res.Vins.Chunk(5000))
+                foreach (var chunk in vins.Chunk(5000))
                 {
                     foreach (var v in chunk) { v.Id = 0; v.SessionId = session.Id; v.CreatedAt = now; }
                     db.ExpectedVins.AddRange(chunk);
@@ -429,23 +498,10 @@ public sealed class SessionService(AppDbContext db, ExcelImportService importer,
                 await tx.CommitAsync();
             });
         }
-        catch (DbUpdateException ex) when (IsActiveSessionViolation(ex))
-        {
-            // Another session was opened between the check above and the insert. The database allows one open session only.
-            db.ChangeTracker.Clear();
-            try { File.Delete(Path.Combine(Dir, stored)); } catch { /* the orphan file is harmless */ }
-            return OpResult.Fail(ActiveMessage(await OverlappingOpenAsync(branchId, warehouseId) ?? "جلسة جرد"));
-        }
         finally { db.ChangeTracker.AutoDetectChangesEnabled = prevDetect; }
-        if (notify != null)
-        {
-            try { await notify.SessionStartedAsync(session.Id); }
-            catch { /* a missed notification does not undo the session */ }
-        }
-        return OpResult.Success(session.Id);
     }
 
-    /// <summary>Keeps only the rows of the session's branch (and warehouse). A row of a branch with no warehouse is placed in the session warehouse.
+    /// <summary>Keeps the rows of the session branch (and warehouse). A row of a branch with no warehouse is placed in the session warehouse.
     /// Returns false when nothing is left.</summary>
     private static bool KeepScope(ImportResult res, int branchId, int? warehouseId)
     {

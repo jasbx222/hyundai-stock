@@ -52,10 +52,10 @@ public sealed class BranchWarehouseSessionTests
         using var _ = f.Factory; await using var __ = f.Scope;
         var (a, b) = (f.Branches[0], f.Branches[1]);
 
-        // The file holds both branches; each session keeps only its own branch.
-        using (var file = Workbook(("BR-A-1", a.Number), ("BR-A-2", a.Number), ("BR-B-1", b.Number)))
+        // The chosen branch decides where the rows go. The file's BranchNo. may be a number the system does not know (999): it is ignored.
+        using (var file = Workbook(("BR-A-1", 999), ("BR-A-2", 999)))
             Assert.True((await Start(f.Svc, f.Me, 1, file, a.Id)).Ok);
-        using (var file = Workbook(("BR-A-1", a.Number), ("BR-B-1", b.Number)))
+        using (var file = Workbook(("BR-B-1", 999)))
             Assert.True((await Start(f.Svc, f.Me, 1, file, b.Id)).Ok);
 
         var sa = await f.Db.Sessions.SingleAsync(x => x.BranchId == a.Id);
@@ -92,18 +92,18 @@ public sealed class BranchWarehouseSessionTests
         using var _ = f.Factory; await using var __ = f.Scope;
         var a = f.Branches[0]; var (w1, w2) = (f.Warehouses[0], f.Warehouses[1]);
 
-        // A file with nothing for the chosen branch is refused and creates nothing.
+        // Without a branch the file has to name known branches: an unknown number is refused with a hint, and nothing is created.
         var before = await f.Db.Sessions.CountAsync();
-        using (var file = Workbook(("ONLY-B", f.Branches[1].Number)))
-            Assert.Contains("لا يحتوي بيانات", (await Start(f.Svc, f.Me, 4, file, a.Id)).Error);
+        using (var file = Workbook(("UNKNOWN", 999)))
+            Assert.Contains("اختر الفرع من نموذج بدء الجلسة", (await Start(f.Svc, f.Me, 4, file)).Error);
         Assert.Equal(before, await f.Db.Sessions.CountAsync());
 
-        using (var file = Workbook(("W-1", a.Number), ("W-2", a.Number), ("OTHER-BRANCH", f.Branches[1].Number)))
+        using (var file = Workbook(("W-1", a.Number), ("W-2", 999)))
             Assert.True((await Start(f.Svc, f.Me, 1, file, null, w1.Id)).Ok);
         var s1 = await f.Db.Sessions.SingleAsync(x => x.WarehouseId == w1.Id);
         Assert.Equal(a.Id, s1.BranchId); // the branch comes from the warehouse
         Assert.Contains(w1.Name, s1.Name);
-        // The branch-level rows are placed in the session warehouse and other branches are dropped.
+        // Every row is placed in the session warehouse, whatever its BranchNo. says.
         Assert.Equal(new[] { "W-1", "W-2" }, await f.Db.InventoryParts.Where(x => x.SessionId == s1.Id && x.WarehouseId == w1.Id).Select(x => x.PartNumber).OrderBy(x => x).ToArrayAsync());
         Assert.Equal(2, await f.Db.InventoryParts.CountAsync(x => x.SessionId == s1.Id));
 
@@ -158,5 +158,54 @@ public sealed class BranchWarehouseSessionTests
         Assert.True((await f.Svc.EndAsync(sa.Id, f.Me)).Ok);
         Assert.Null(await mobile.CurrentSessionAsync(userA));
         Assert.Equal(sb.Id, (await mobile.CurrentSessionAsync(userB))!.Id);
+    }
+
+    [Fact]
+    public async Task Several_branches_from_one_file_open_one_session_each_or_nothing()
+    {
+        var f = await Open();
+        using var _ = f.Factory; await using var __ = f.Scope;
+        var all = await f.Db.Branches.OrderBy(x => x.Id).Take(3).ToListAsync();
+        var (a, b, c) = (all[0], all[1], all[2]);
+        Task<(OpResult Result, int Count)> Many(int month, MemoryStream file, params int[] branches) =>
+            f.Svc.StartManyAsync(SessionKind.Monthly, 2031, month, new[] { ((Stream)file, "m.xlsx", file.Length) }, f.Me, branches);
+
+        // Rows go to the branch they name; the third branch is not chosen, so its row is left out.
+        using (var file = Workbook(("MB-A-1", a.Number), ("MB-A-2", a.Number), ("MB-B-1", b.Number), ("MB-C-1", c.Number)))
+        {
+            var (result, count) = await Many(1, file, a.Id, b.Id);
+            Assert.True(result.Ok, result.Error); Assert.Equal(2, count);
+        }
+        var sa = await f.Db.Sessions.SingleAsync(x => x.BranchId == a.Id);
+        var sb = await f.Db.Sessions.SingleAsync(x => x.BranchId == b.Id);
+        Assert.Equal(sa.FileName, sb.FileName);
+        Assert.Equal(new[] { "MB-A-1", "MB-A-2" }, await f.Db.InventoryParts.Where(x => x.SessionId == sa.Id).Select(x => x.PartNumber).OrderBy(x => x).ToArrayAsync());
+        Assert.Equal(new[] { "MB-B-1" }, await f.Db.InventoryParts.Where(x => x.SessionId == sb.Id).Select(x => x.PartNumber).ToArrayAsync());
+        Assert.False(await f.Db.InventoryParts.AnyAsync(x => x.PartNumber == "MB-C-1"));
+
+        // Ending one leaves the other open.
+        Assert.True((await f.Svc.EndAsync(sa.Id, f.Me)).Ok);
+        Assert.Equal(SessionStatus.InProgress, (await f.Db.Sessions.AsNoTracking().SingleAsync(x => x.Id == sb.Id)).Status);
+
+        // One chosen branch has no rows in the file: nothing at all is created, not even the branch that has rows.
+        var before = await f.Db.Sessions.CountAsync();
+        using (var file = Workbook(("MB-C-2", c.Number)))
+        {
+            var (result, count) = await Many(2, file, c.Id, a.Id);
+            Assert.False(result.Ok); Assert.Equal(0, count); Assert.Contains(a.Name, result.Error);
+        }
+        // A chosen branch that is already open is refused as a whole.
+        using (var file = Workbook(("MB-C-3", c.Number), ("MB-B-2", b.Number)))
+        {
+            var (result, count) = await Many(2, file, c.Id, b.Id);
+            Assert.False(result.Ok); Assert.Equal(0, count); Assert.Contains("جلسة جرد مفتوحة", result.Error);
+        }
+        // A warehouse cannot be combined with several branches.
+        using (var file = Workbook(("MB-C-4", c.Number)))
+        {
+            var (result, _) = await f.Svc.StartManyAsync(SessionKind.Monthly, 2031, 2, new[] { ((Stream)file, "m.xlsx", file.Length) }, f.Me, new[] { a.Id, c.Id }, f.Warehouses[0].Id);
+            Assert.False(result.Ok);
+        }
+        Assert.Equal(before, await f.Db.Sessions.CountAsync());
     }
 }
