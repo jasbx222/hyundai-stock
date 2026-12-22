@@ -61,7 +61,9 @@ public sealed record AdminScope(int Id, string Name, AdminRole Role, int? Branch
     /// <summary>Publishing a new version of the field app (the update button in the app) is for the main admin only.</summary>
     public bool CanPublishAppRelease => Role == AdminRole.MainAdmin;
 
-    /// <summary>Excel "export by filter" on the cars page: the admins and the accounts roles. Nothing else is opened to the accounts roles.</summary>
+    /// <summary>Excel exports of the parts page: the admins and the accounts roles. The other export links (/Exports) stay with the admins.</summary>
+    public bool CanExportParts => Role is AdminRole.MainAdmin or AdminRole.SuperAdmin or AdminRole.Admin or AdminRole.Accountant or AdminRole.AccountsManager;
+    /// <summary>Excel "export by filter" on the cars page: the admins and the accounts roles.</summary>
     public bool CanExportCars => Role is AdminRole.MainAdmin or AdminRole.SuperAdmin or AdminRole.Admin or AdminRole.Accountant or AdminRole.AccountsManager;
 
     public bool CanRequestRecount => Role is AdminRole.MainAdmin or AdminRole.SuperAdmin or AdminRole.Admin or AdminRole.WarehouseManager or AdminRole.Accountant or AdminRole.AccountsManager;

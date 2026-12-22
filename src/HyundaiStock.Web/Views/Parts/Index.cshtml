@@ -3,9 +3,9 @@
 <div class="ph">
     <div><h1>قطع الغيار</h1></div>
     <div class="acts">
-        @if (Menu.LegacyExport(me)) {
-        <a class="btn" href="/Exports/Parts?kind=uncounted@(sq)" title="تحميل ملف Excel بالقطع التي لم تُعدّ بعد">@Ui.Icon("export", 16) تصدير الأجزاء غير المعدودة</a>
-        <a class="btn p" href="/Exports/Parts?kind=all@(sq)" title="تحميل ملف Excel بالقطع حسب الفلتر الحالي (السنة والبحث والعرض) مع الفروقات">@Ui.Icon("export", 16) تصدير حسب الفلتر</a>
+        @if (me.CanExportParts) {
+        <a class="btn" href="/Parts/Export?kind=uncounted@(sq)" title="تحميل ملف Excel بالقطع التي لم تُعدّ بعد">@Ui.Icon("export", 16) تصدير الأجزاء غير المعدودة</a>
+        <a class="btn p" href="/Parts/Export?kind=all@(sq)" title="تحميل ملف Excel بالقطع حسب الفلتر الحالي (الجلسة والبحث والعرض) مع الفروقات">@Ui.Icon("export", 16) تصدير حسب الفلتر</a>
         }
     </div>
 </div>
