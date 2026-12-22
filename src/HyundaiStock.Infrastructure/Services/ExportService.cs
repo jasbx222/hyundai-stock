@@ -212,7 +212,7 @@ public sealed class ExportService(AppDbContext db, SessionLookup sessions)
         return Build("Warehouses", "Warehouses", WarehousesHeaders, WarehousesWidths, data.Select(x => new object?[] { x.Number, x.Name, x.B }));
     }
 
-    public sealed record FinanceRow(int Id, string PartNumber, string Description, int SystemQuantity, int? CountedQuantity, int? Difference, decimal Price, decimal? FinancialDifference, string? Branch, string? Warehouse, string Session, string? RecountedBy);
+    public sealed record FinanceRow(int Id, string PartNumber, string Description, int SystemQuantity, int? CountedQuantity, int? Difference, decimal Price, decimal? FinancialDifference, string? Branch, string? Warehouse, string Session, string? RecountedBy, string? CountedBy, DateTime? CountedAt);
 
     public async Task<(PagedResult<FinanceRow>? Page, string? Error, bool Forbidden)> FinanceListAsync(FinanceFilter f, PageQuery p, AdminScope s)
     {
@@ -227,9 +227,9 @@ public sealed class ExportService(AppDbContext db, SessionLookup sessions)
         if (built.Query == null) return (null, built.Error, built.Forbidden);
         var data = await FinanceRows(FinanceOrder(built.Query, f.Sort)).ToListAsync();
         var file = Build("Variance", "Financial-Variance",
-            new[] { "Part Number", "Description", "System Quantity", "Counted Quantity", "Difference", "Variance", "Price", "Financial Difference", "Branch", "Warehouse", "Session", "Recounted By" },
-            new[] { 22d, 40, 16, 16, 14, 14, 14, 18, 18, 18, 12, 22 },
-            data.Select(x => new object?[] { x.PartNumber, x.Description, x.SystemQuantity, x.CountedQuantity, x.Difference, Labels.Variance(x.CountedQuantity, x.SystemQuantity), x.Price, x.FinancialDifference, x.Branch ?? "", x.Warehouse ?? "", x.Session, x.RecountedBy ?? "" }));
+            new[] { "Part Number", "Description", "System Quantity", "Counted Quantity", "Difference", "Variance", "Price", "Financial Difference", "Branch", "Warehouse", "Session", "Recounted By", "Counted By", "Counted At" },
+            new[] { 22d, 40, 16, 16, 14, 14, 14, 18, 18, 18, 12, 22, 22, 20 },
+            data.Select(x => new object?[] { x.PartNumber, x.Description, x.SystemQuantity, x.CountedQuantity, x.Difference, Labels.Variance(x.CountedQuantity, x.SystemQuantity), x.Price, x.FinancialDifference, x.Branch ?? "", x.Warehouse ?? "", x.Session, x.RecountedBy ?? "", x.CountedBy ?? "", x.CountedAt }));
         return (file, null, false);
     }
 
@@ -239,7 +239,8 @@ public sealed class ExportService(AppDbContext db, SessionLookup sessions)
         x.Branch != null ? x.Branch.Name : null, x.Warehouse != null ? x.Warehouse.Name : null, x.Session!.Name,
         db.RecountRequests.Where(r => r.InventoryPartId == x.Id && r.Status == RecountStatus.Completed)
             .OrderByDescending(r => r.CompletedAt).ThenByDescending(r => r.Id)
-            .Select(r => r.AssignedUser!.Name).FirstOrDefault()));
+            .Select(r => r.AssignedUser!.Name).FirstOrDefault(),
+        x.CountedByUser != null ? x.CountedByUser.Name : null, x.CountedAt));
 
     private async Task<(IQueryable<InventoryPart>? Query, string? Error, bool Forbidden)> FinanceSource(FinanceFilter f, AdminScope s)
     {
@@ -274,6 +275,7 @@ public sealed class ExportService(AppDbContext db, SessionLookup sessions)
     }
 
     private static bool MenuAllowedFinance(AdminScope s) => s.Role is AdminRole.MainAdmin or AdminRole.SuperAdmin or AdminRole.Accountant or AdminRole.AccountsManager;
+    /// <summary>Default order: the most recently counted part first, uncounted parts last.</summary>
     private IQueryable<InventoryPart> FinanceOrder(IQueryable<InventoryPart> q, string? sort)
     {
         if (sort == "value")
@@ -281,9 +283,12 @@ public sealed class ExportService(AppDbContext db, SessionLookup sessions)
                 ? q.OrderBy(x => x.CountedQuantity == null ? 0d : (double)(x.CountedQuantity.Value - x.SystemQuantity) * (double)x.Price).ThenBy(x => x.Id)
                 : q.OrderBy(x => x.CountedQuantity == null ? 0m : (x.CountedQuantity.Value - x.SystemQuantity) * x.Price).ThenBy(x => x.Id);
 
-        return sort == "difference"
-            ? q.OrderBy(x => x.CountedQuantity == null ? 0 : x.CountedQuantity - x.SystemQuantity).ThenBy(x => x.Id)
-            : q.OrderBy(x => x.PartNumber).ThenBy(x => x.Id);
+        return sort switch
+        {
+            "difference" => q.OrderBy(x => x.CountedQuantity == null ? 0 : x.CountedQuantity - x.SystemQuantity).ThenBy(x => x.Id),
+            "part" => q.OrderBy(x => x.PartNumber).ThenBy(x => x.Id),
+            _ => q.OrderBy(x => x.CountedQuantity == null ? 1 : 0).ThenByDescending(x => x.CountedAt).ThenBy(x => x.PartNumber).ThenBy(x => x.Id)
+        };
     }
 
     /// <summary>Empty session import template: sheets "Parts" (Quantity, Description, Location, Serial, BranchNo.) and "Vins" (VIN, WarehouseNo.).</summary>

@@ -541,6 +541,38 @@ public sealed class WorkflowTests : IDisposable
     }
 
     [Fact]
+    public async Task Finance_lists_the_latest_count_first_with_the_user_who_counted_it()
+    {
+        var now = DateTime.UtcNow;
+        _part.CountedAt = now.AddHours(-3); _part.CountedByUserId = _counter.Id;
+        InventoryPart Row(string number, int? counted, DateTime? at) => new()
+        {
+            SessionId = _session.Id, PartNumber = number, Description = "فلتر", SystemQuantity = 2, CountedQuantity = counted, CountedAt = at,
+            CountedByUserId = at == null ? null : _counter.Id, WarehouseId = _warehouseRow.Id, BranchId = _branch.Id
+        };
+        _db.InventoryParts.AddRange(Row("AAA-0", null, null), Row("ZZZ-9", 4, now), Row("MMM-5", 1, now.AddHours(-1)));
+        await _db.SaveChangesAsync();
+
+        var filter = new FinanceFilter { SessionId = _session.Id };
+        var rows = (await _export.FinanceListAsync(filter, new PageQuery(1, 10), AccScope())).Page!.Items;
+        Assert.Equal(new[] { "ZZZ-9", "MMM-5", "ABC-1", "AAA-0" }, rows.Select(x => x.PartNumber));
+        Assert.Equal(_counter.Name, rows[0].CountedBy); Assert.Equal(now, rows[0].CountedAt);
+        Assert.Null(rows[3].CountedBy); Assert.Null(rows[3].CountedAt);
+        var second = (await _export.FinanceListAsync(filter, new PageQuery(2, 2), AccScope())).Page!.Items;
+        Assert.Equal(new[] { "ABC-1", "AAA-0" }, second.Select(x => x.PartNumber));
+
+        var (file, _, _) = await _export.FinanceFileAsync(filter, AccScope());
+        using var wb = new ClosedXML.Excel.XLWorkbook(new MemoryStream(file!.Content));
+        var ws = wb.Worksheets.First();
+        Assert.Equal("Counted By", ws.Cell(1, 13).GetString()); Assert.Equal("Counted At", ws.Cell(1, 14).GetString());
+        Assert.Equal("ZZZ-9", ws.Cell(2, 1).GetString());
+        Assert.Equal(_counter.Name, ws.Cell(2, 13).GetString()); Assert.Equal(ExportService.Stamp(now), ws.Cell(2, 14).GetString());
+
+        var byPart = (await _export.FinanceListAsync(new FinanceFilter { SessionId = _session.Id, Sort = "part" }, new PageQuery(1, 10), AccScope())).Page!.Items;
+        Assert.Equal("AAA-0", byPart[0].PartNumber);
+    }
+
+    [Fact]
     public async Task Returned_new_part_can_be_corrected_and_resubmitted_without_creating_a_second_request()
     {
         var id = (await _newParts.CreateAsync(_counter.Id, Input())).Data!.Id;
