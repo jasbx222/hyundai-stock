@@ -56,10 +56,14 @@ public sealed class ExportService(AppDbContext db, SessionLookup sessions)
         return s == null ? (-1, "بدون-جلسة") : (s.Id, Labels.SessionCode(s.Kind, s.Year, s.Month));
     }
 
+    /// <summary>The branch asked for: directly, or as the branch of the chosen admin. Null means no branch filter.</summary>
+    private async Task<int?> RequestedBranch(ExportFilter f) => f.AdminId is int aid
+        ? await db.Admins.Where(x => x.Id == aid).Select(x => x.BranchId).FirstOrDefaultAsync() ?? -1
+        : f.BranchId;
+
     private async Task<int?> BranchFilter(ExportFilter f, AdminScope scope)
     {
-        int? b = f.BranchId;
-        if (f.AdminId is int aid) b = await db.Admins.Where(x => x.Id == aid).Select(x => x.BranchId).FirstOrDefaultAsync() ?? -1;
+        var b = await RequestedBranch(f);
         if (scope.ScopeBranch is int sb) b = b == null || b == sb ? sb : -1;
         return b;
     }
@@ -123,6 +127,13 @@ public sealed class ExportService(AppDbContext db, SessionLookup sessions)
     public static readonly string[] WarehousesHeaders = { "WarehouseNo.", "Name", "Branch" };
     private static readonly double[] WarehousesWidths = { 16.48, 28.08, 9.14 };
 
+    /// <summary>Excel of the parts page: the rows it lists for the same session, search and view. Admins and accounts only.</summary>
+    public async Task<(ExportFile? File, bool Forbidden)> PartsPageAsync(PartExportKind kind, string? search, string? view, int? sessionId, AdminScope scope)
+    {
+        if (!scope.CanExportParts) return (null, true);
+        return (await PartsAsync(kind, new ExportFilter { Search = search, View = view, SessionId = sessionId }, scope), false);
+    }
+
     /// <summary>
     /// Counted / all parts → sheet "Data"; not counted → sheet "Not Counted Parts" (Hyundai system layout).
     /// Each inventory row stays its own line. Total Counted and Difference are that row only, so a sibling with the same part number does not mark this row counted.
@@ -130,8 +141,8 @@ public sealed class ExportService(AppDbContext db, SessionLookup sessions)
     public async Task<ExportFile> PartsAsync(PartExportKind kind, ExportFilter f, AdminScope scope)
     {
         var (sid, label) = await ResolveSession(f);
-        var b = await BranchFilter(f, scope);
-        var q = db.InventoryParts.AsNoTracking().Where(x => x.SessionId == sid && !db.NewPartRequests.Any(r => r.InventoryPartId == x.Id));
+        var b = await RequestedBranch(f);
+        var q = PartService.Scoped(db, scope).Where(x => x.SessionId == sid && !db.NewPartRequests.Any(r => r.InventoryPartId == x.Id));
         if (b is int bb) q = q.Where(x => x.BranchId == bb);
         if (f.WarehouseId is int w)
         {

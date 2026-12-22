@@ -76,7 +76,10 @@ public sealed class SessionLookup(AppDbContext db)
 
 public sealed class PartService(AppDbContext db, SessionLookup sessions, IStockNotifier? notify = null)
 {
-    public IQueryable<InventoryPart> Scoped(AdminScope s)
+    public IQueryable<InventoryPart> Scoped(AdminScope s) => Scoped(db, s);
+
+    /// <summary>The parts an account may see. The page and its Excel export share it, so a file never holds a row the page hides.</summary>
+    internal static IQueryable<InventoryPart> Scoped(AppDbContext db, AdminScope s)
     {
         var q = db.InventoryParts.AsNoTracking().AsQueryable();
         if (s.IsUnrestricted) return q;

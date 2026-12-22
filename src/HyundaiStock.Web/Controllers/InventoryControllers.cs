@@ -19,7 +19,7 @@ public sealed class RequestsController(PartService parts, ListExports xl) : Dash
 }
 
 [Roles(AdminRole.MainAdmin, AdminRole.SuperAdmin, AdminRole.Admin, AdminRole.WarehouseManager, AdminRole.Accountant, AdminRole.AccountsManager, AdminRole.SparePartsManager, AdminRole.VehicleWarehouseManager)]
-public sealed class PartsController(PartService svc) : DashboardController
+public sealed class PartsController(PartService svc, ExportService exports) : DashboardController
 {
     public async Task<IActionResult> Index(string? search, string? view, int? sessionId, int page = 1)
     {
@@ -28,6 +28,15 @@ public sealed class PartsController(PartService svc) : DashboardController
         ViewBag.Session = session;
         ViewBag.View = selected;
         return View(p);
+    }
+
+    /// <summary>Excel of what the page lists (same session, search and view), or only its uncounted parts. The service checks the role again.</summary>
+    [Roles(AdminRole.MainAdmin, AdminRole.SuperAdmin, AdminRole.Admin, AdminRole.Accountant, AdminRole.AccountsManager)]
+    public async Task<IActionResult> Export(string? kind, string? search, string? view, int? sessionId)
+    {
+        var (file, forbidden) = await exports.PartsPageAsync(kind == "uncounted" ? PartExportKind.Uncounted : PartExportKind.All, search, view, sessionId, Scope);
+        if (forbidden || file == null) return ForbidPage();
+        return Excel(file);
     }
 
     public async Task<IActionResult> Details(int id, string? tab)
